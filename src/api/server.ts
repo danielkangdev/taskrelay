@@ -3,7 +3,9 @@ import { z } from 'zod';
 import type { Db } from '../db/pool.js';
 import { enableQueueDepthMetrics, registry } from '../metrics.js';
 import { listDead, retryDead } from '../queue/complete.js';
+import { nextTick } from '../queue/cron.js';
 import { enqueue } from '../queue/enqueue.js';
+import { deleteSchedule, listSchedules, putSchedule } from '../queue/schedules.js';
 import type { Job } from '../queue/types.js';
 import { ReportPayload } from '../worker/handlers/report.js';
 
@@ -32,6 +34,16 @@ export function parseEnqueue(raw: unknown) {
   return body;
 }
 
+const ScheduleName = z.object({ name: z.string().regex(/^[a-z0-9_-]{1,64}$/, 'name must match [a-z0-9_-]{1,64}') });
+const Cron = z.string().max(200).superRefine((expr, ctx) => {
+  try {
+    nextTick(expr, new Date());
+  } catch (err) {
+    ctx.addIssue({ code: 'custom', message: (err as Error).message });
+  }
+});
+const ScheduleBody = EnqueueBody.omit({ delay_ms: true }).extend({ cron: Cron, enabled: z.boolean().default(true) });
+
 const IdParam = z.object({ id: z.uuid() });
 const IdempotencyKey = z.string().min(1).max(200);
 const DeadQuery = z.object({
@@ -57,6 +69,8 @@ function present(job: Job) {
     created_at: job.created_at,
     started_at: job.started_at,
     finished_at: job.finished_at,
+    schedule_name: job.schedule_name,
+    scheduled_for: job.scheduled_for,
   };
 }
 
@@ -126,6 +140,21 @@ export function buildServer(db: Db): FastifyInstance {
       if (r.oldest_queued_s !== null) oldest = r.oldest_queued_s;
     }
     return { queue, counts, oldest_runnable_wait_s: oldest };
+  });
+
+  app.get('/schedules', async () => ({ schedules: await listSchedules(db) }));
+
+  app.put('/schedules/:name', async (req) => {
+    const { name } = ScheduleName.parse(req.params);
+    const body = ScheduleBody.parse(req.body ?? {});
+    PAYLOAD_SCHEMAS[body.type]?.parse(body.payload);
+    const { max_attempts: maxAttempts, ...rest } = body;
+    return { schedule: await putSchedule(db, { name, maxAttempts, ...rest }) };
+  });
+
+  app.delete('/schedules/:name', async (req, reply) => {
+    const { name } = ScheduleName.parse(req.params);
+    return (await deleteSchedule(db, name)) ? reply.code(204).send() : reply.code(404).send({ error: 'not_found' });
   });
 
   app.get('/dead-letter', async (req) => {

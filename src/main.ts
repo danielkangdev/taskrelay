@@ -11,8 +11,8 @@ import { WorkerPool } from './worker/pool.js';
 async function main(role: string | undefined): Promise<void> {
   const env = loadEnv();
   const cfg = workerConfigFromEnv();
-  // Worker loops + LISTEN connection + reaper + headroom.
-  const db = createPool(env.DATABASE_URL, Math.max(env.PG_POOL_MAX, cfg.concurrency + 3));
+  // Worker loops + LISTEN connection + reaper, scheduler, pruner, completer + headroom.
+  const db = createPool(env.DATABASE_URL, Math.max(env.PG_POOL_MAX, cfg.concurrency + 6));
 
   switch (role) {
     case 'migrate': {

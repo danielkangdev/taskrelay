@@ -24,6 +24,10 @@ const EnvSchema = z.object({
   HEARTBEAT_MS: int(0), // 0 = LEASE_MS / 3
   POLL_INTERVAL_MS: int(1_000),
   REAPER_INTERVAL_MS: int(5_000),
+  SCHEDULER_INTERVAL_MS: int(1_000), // 0 = this process runs no scheduler
+  PRUNE_INTERVAL_MS: int(60_000), // 0 = this process runs no pruner
+  RETAIN_SUCCEEDED_MS: int(7 * 24 * 3600 * 1000), // 0 = keep forever
+  RETAIN_DEAD_MS: int(0), // 0 = keep forever
   SHUTDOWN_TIMEOUT_MS: int(30_000),
   USE_NOTIFY: bool(true),
   RUN_LOG: bool(true),
@@ -42,6 +46,9 @@ export interface WorkerConfig {
   heartbeatMs: number;
   pollIntervalMs: number;
   reaperIntervalMs: number;
+  schedulerIntervalMs: number;
+  pruneIntervalMs: number;
+  retention: { succeededMs: number; deadMs: number };
   shutdownTimeoutMs: number;
   useNotify: boolean;
   runLog: boolean;
@@ -64,6 +71,9 @@ export function workerConfigFromEnv(env: NodeJS.ProcessEnv = process.env): Worke
     heartbeatMs: e.HEARTBEAT_MS || Math.floor(e.LEASE_MS / 3),
     pollIntervalMs: e.POLL_INTERVAL_MS,
     reaperIntervalMs: e.REAPER_INTERVAL_MS,
+    schedulerIntervalMs: e.SCHEDULER_INTERVAL_MS,
+    pruneIntervalMs: e.PRUNE_INTERVAL_MS,
+    retention: { succeededMs: e.RETAIN_SUCCEEDED_MS, deadMs: e.RETAIN_DEAD_MS },
     shutdownTimeoutMs: e.SHUTDOWN_TIMEOUT_MS,
     useNotify: e.USE_NOTIFY,
     runLog: e.RUN_LOG,

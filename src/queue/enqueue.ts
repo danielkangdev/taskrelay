@@ -10,6 +10,8 @@ export interface EnqueueInput {
   /** Delay before the job becomes claimable. */
   delayMs?: number;
   idempotencyKey?: string;
+  /** Set by the scheduler: the schedule and the tick this job stands for. */
+  schedule?: { name: string; tick: Date };
 }
 
 export interface EnqueueResult {
@@ -31,8 +33,9 @@ export async function enqueue(db: Queryable, input: EnqueueInput): Promise<Enque
   const queue = input.queue ?? 'default';
   const inserted = await db.query<Job>(
     `WITH ins AS (
-       INSERT INTO jobs (queue, type, payload, priority, max_attempts, run_at, idempotency_key)
-       VALUES ($1, $2, $3, $4, $5, now() + make_interval(secs => $6::float8 / 1000), $7)
+       INSERT INTO jobs (queue, type, payload, priority, max_attempts, run_at, idempotency_key,
+                         schedule_name, scheduled_for)
+       VALUES ($1, $2, $3, $4, $5, now() + make_interval(secs => $6::float8 / 1000), $7, $9, $10)
        ON CONFLICT (queue, idempotency_key) DO NOTHING
        RETURNING *
      ), notified AS (
@@ -48,6 +51,8 @@ export async function enqueue(db: Queryable, input: EnqueueInput): Promise<Enque
       input.delayMs ?? 0,
       input.idempotencyKey ?? null,
       notifyChannel(queue),
+      input.schedule?.name ?? null,
+      input.schedule?.tick ?? null,
     ],
   );
   if (inserted.rows[0]) return { job: inserted.rows[0], created: true };

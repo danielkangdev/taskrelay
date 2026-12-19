@@ -18,7 +18,7 @@ export function useDb() {
   const pools: WorkerPool[] = [];
 
   beforeEach(async () => {
-    await db.query('TRUNCATE jobs, job_runs, reports RESTART IDENTITY');
+    await db.query('TRUNCATE jobs, job_runs, reports, schedules RESTART IDENTITY');
     delete process.env.TASKRELAY_FAULTS;
   });
   afterEach(async () => {
@@ -45,6 +45,7 @@ export function useDb() {
           heartbeatMs: 1_000,
           pollIntervalMs: 100,
           reaperIntervalMs: 100,
+          schedulerIntervalMs: 50,
           shutdownTimeoutMs: 5_000,
           backoff: { baseMs: 50, capMs: 1_000 },
           ...cfg,
