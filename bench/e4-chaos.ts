@@ -14,8 +14,11 @@ import { createPool } from '../src/db/pool.js';
 import { seedOrders } from '../src/db/seed.js';
 import { environment, resetJobs, round, writeResult } from './lib.js';
 
-const JOBS_TENANTS = 1_000;
-const JOBS_PERIODS = Number(process.env.E4_PERIODS ?? 10); // 1,000 x 10 = 10,000 jobs
+// Tenants above the seeded 1,000 have no orders; their reports are zeros, which is
+// fine for a chaos run. More tenants make the fast variant (E4_SIM_MS=0) long
+// enough for many kills.
+const JOBS_TENANTS = Number(process.env.E4_TENANTS ?? 1_000);
+const JOBS_PERIODS = Math.min(12, Number(process.env.E4_PERIODS ?? 10)); // 1,000 x 10 = 10,000 jobs; months 01-12
 const WORKERS = Number(process.env.E4_WORKERS ?? 8);
 const SIM_MS = Number(process.env.E4_SIM_MS ?? 100);
 const LEASE_MS = Number(process.env.E4_LEASE_MS ?? 5_000);
