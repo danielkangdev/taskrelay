@@ -16,6 +16,8 @@ interface Entry {
   job: ClaimedJob;
   /** An earlier flush containing this job failed, possibly after the server had committed it. */
   uncertain: boolean;
+  /** Failed flushes that included this job. From SUSPECT_AFTER on, it is written on its own. */
+  failures: number;
   onSettled: (outcome: 'succeeded' | 'stale') => void;
 }
 
@@ -33,12 +35,16 @@ interface Entry {
  * `maxPending` jobs plus one per loop, which is why add() applies backpressure.
  * The caller must keep heartbeating a job until `onSettled` is called.
  */
+/** Failed flushes after which a job is written alone, so a row that always fails cannot block the others. */
+const SUSPECT_AFTER = 3;
+
 export class BatchCompleter {
   private queue: Entry[] = [];
   private pumping?: Promise<void>;
   private closed = false;
   private roomWaiters: (() => void)[] = [];
   private wakeRetry?: () => void;
+  private suspectTurn = false;
   private readonly maxBatch: number;
   private readonly retryBaseMs: number;
   private readonly retryCapMs: number;
@@ -59,7 +65,7 @@ export class BatchCompleter {
   /** Queue a completion. Resolves once the number of unwritten completions is within maxPending. */
   async add(job: ClaimedJob, onSettled: Entry['onSettled']): Promise<void> {
     if (this.closed) return; // the lease expires and the job runs again
-    this.queue.push({ job, uncertain: false, onSettled });
+    this.queue.push({ job, uncertain: false, failures: 0, onSettled });
     this.pumping ??= this.pump();
     while (!this.closed && this.queue.length > this.opts.maxPending) {
       await new Promise<void>((resolve) => this.roomWaiters.push(resolve));
@@ -87,7 +93,7 @@ export class BatchCompleter {
     let failures = 0;
     try {
       while (this.queue.length > 0 && !this.closed) {
-        const batch = this.queue.slice(0, this.maxBatch);
+        const batch = this.nextBatch();
         let written: Set<string>;
         try {
           written = await completeJobs(this.db, batch.map((e) => e.job));
@@ -105,13 +111,21 @@ export class BatchCompleter {
         } catch (err) {
           // The handlers already ran, so failing the jobs would be wrong. Keep
           // trying: if a lease is lost meanwhile, the fence rejects that job.
-          for (const e of batch) e.uncertain = true;
+          for (const e of batch) {
+            e.uncertain = true;
+            e.failures++;
+          }
+          // A suspect that failed on its own goes to the back, so other suspects get their turn.
+          if (batch.length === 1 && batch[0]!.failures > SUSPECT_AFTER) {
+            this.queue = [...this.queue.filter((e) => e !== batch[0]), batch[0]!];
+          }
           console.error(`[completer] flush of ${batch.length} failed:`, (err as Error).message);
           await this.retryDelay(Math.min(this.retryBaseMs * 2 ** failures++, this.retryCapMs));
           continue;
         }
         if (this.closed) return;
-        this.queue.splice(0, batch.length);
+        const done = new Set(batch);
+        this.queue = this.queue.filter((e) => !done.has(e));
         for (const { job, onSettled } of batch) {
           const ok = written.has(job.lease_token);
           if (ok) jobsFinished.inc({ queue: job.queue, type: job.type, outcome: 'succeeded' });
@@ -130,6 +144,21 @@ export class BatchCompleter {
       // find a pump that is about to exit and leave its job behind.
       this.pumping = undefined;
     }
+  }
+
+  /**
+   * Usually the oldest maxBatch jobs. A job whose flushes failed SUSPECT_AFTER
+   * times is written alone, taking turns with the normal batches: if the error
+   * belongs to one row, the other jobs of its batch still get written. Such a
+   * row is retried for as long as it is held; its lease ends that only if the
+   * process stops.
+   */
+  private nextBatch(): Entry[] {
+    const normal = this.queue.filter((e) => e.failures < SUSPECT_AFTER);
+    const suspect = this.queue.find((e) => e.failures >= SUSPECT_AFTER);
+    this.suspectTurn = !this.suspectTurn;
+    if (suspect && (normal.length === 0 || this.suspectTurn)) return [suspect];
+    return normal.slice(0, this.maxBatch);
   }
 
   private retryDelay(ms: number): Promise<void> {

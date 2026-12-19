@@ -190,6 +190,34 @@ describe('test 10: batched completion', () => {
     expect(ok).toBe(true);
   });
 
+  it('a row whose write always fails does not hold back the rest of its batch', async () => {
+    await enqueueMany(t.db, 'default', 'bench', 3);
+    const jobs = await claim(t.db, { queue: 'default', workerId: 'A', leaseMs: 60_000, limit: 3 });
+    const bad = jobs[1]!;
+    // Any write that includes the bad row fails, as a trigger or constraint on that row would.
+    const failing = new Proxy(t.db, {
+      get(target, prop) {
+        const v = Reflect.get(target, prop, target) as unknown;
+        if (prop !== 'query') return typeof v === 'function' ? v.bind(target) : v;
+        return (sql: string, params: unknown[]) =>
+          isBatchCompletion(sql) && (params[0] as string[]).includes(bad.id)
+            ? Promise.reject(new Error('row rejected'))
+            : target.query(sql, params);
+      },
+    });
+    const outcomes = new Map<string, string>();
+    const completer = new BatchCompleter(failing, { maxPending: 10, retryBaseMs: 5, retryCapMs: 20 });
+    for (const j of jobs) void completer.add(j, (o) => outcomes.set(j.id, o));
+    try {
+      await waitFor(async () => outcomes.size === 2, { timeoutMs: 5_000, what: 'the good rows to be written' });
+      expect([...outcomes.keys()].sort()).toEqual(jobs.filter((j) => j !== bad).map((j) => j.id).sort());
+      expect(completer.pending).toBe(1);
+      expect((await t.job(bad.id)).status).toBe('running');
+    } finally {
+      completer.close();
+    }
+  });
+
   it('overlapping heartbeat and completion batches do not deadlock', async () => {
     const N = 200;
     for (let round = 0; round < 15; round++) {
