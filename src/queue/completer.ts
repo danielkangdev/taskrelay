@@ -21,6 +21,9 @@ interface Entry {
   onSettled: (outcome: 'succeeded' | 'stale') => void;
 }
 
+/** Failed flushes after which a job is written alone, so a row that always fails cannot block the others. */
+const SUSPECT_AFTER = 3;
+
 /**
  * Writes completions in batches so a worker loop does not wait for a WAL flush
  * per finished job.
@@ -35,9 +38,6 @@ interface Entry {
  * `maxPending` jobs plus one per loop, which is why add() applies backpressure.
  * The caller must keep heartbeating a job until `onSettled` is called.
  */
-/** Failed flushes after which a job is written alone, so a row that always fails cannot block the others. */
-const SUSPECT_AFTER = 3;
-
 export class BatchCompleter {
   private queue: Entry[] = [];
   private pumping?: Promise<void>;
