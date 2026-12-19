@@ -167,7 +167,10 @@ describe('test 10: batched completion', () => {
     await pool.start();
     await waitFor(async () => (await t.count('SELECT count(*) AS n FROM job_runs')) === 1);
     await sleep(50);
+    const t0 = Date.now();
     await pool.stop();
+    // The completer is closed at the timeout, so the loops end at once instead of after the 2 s grace wait.
+    expect(Date.now() - t0).toBeLessThan(1_500);
     expect((await t.job(job.id)).status).toBe('running'); // left to its lease
     // The loops have ended and nothing renews the lease any more: it expires and the job comes back.
     await within(1_000, Promise.all(pool.workers.map((w) => w.done())));
