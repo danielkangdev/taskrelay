@@ -174,9 +174,15 @@ export class Worker {
     const t0 = performance.now();
     let outcome: JobOutcome = 'succeeded';
     const settle = (result: JobOutcome, ms: number) => {
-      jobDuration.observe({ ...labels, outcome: result }, ms / 1000);
-      this.hooks.onJobDone?.(job, result, ms);
-      if (!this.crashed) this.held.delete(job.lease_token);
+      try {
+        jobDuration.observe({ ...labels, outcome: result }, ms / 1000);
+        this.hooks.onJobDone?.(job, result, ms);
+      } catch (err) {
+        // A failing hook must neither stop the loop nor keep the job in the heartbeat set.
+        console.error(`[${this.id}] onJobDone hook threw for job ${job.id}:`, (err as Error).message);
+      } finally {
+        if (!this.crashed) this.held.delete(job.lease_token);
+      }
     };
     try {
       if (shouldFault('hang_without_heartbeat', job.attempts)) {

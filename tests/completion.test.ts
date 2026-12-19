@@ -236,6 +236,43 @@ describe('test 10: batched completion', () => {
     }
   });
 
+  it('a throwing onJobDone hook does not leave a finished job in the heartbeat set', async () => {
+    await enqueueMany(t.db, 'default', 'bench', 3);
+    const ids = (await t.db.query<{ id: string }>('SELECT id FROM jobs')).rows.map((r) => r.id);
+    const beaten = new Set<string>();
+    let watching = false;
+    const db = new Proxy(t.db, {
+      get(target, prop) {
+        const v = Reflect.get(target, prop, target) as unknown;
+        if (prop !== 'query') return typeof v === 'function' ? v.bind(target) : v;
+        return (sql: string, params: unknown[]) => {
+          const isHeartbeat = typeof sql === 'string' && sql.includes('WITH held') && !sql.includes(`'succeeded'`);
+          if (watching && isHeartbeat) for (const id of params[0] as string[]) beaten.add(id);
+          return target.query(sql, params);
+        };
+      },
+    });
+    const cfg = defaultWorkerConfig({ concurrency: 1, completeBuffer: 10, leaseMs: 5_000, heartbeatMs: 50, pollIntervalMs: 100 });
+    const pool = new WorkerPool(db, cfg, defaultHandlers, {
+      crashMode: 'stop',
+      hooks: {
+        onJobDone() {
+          throw new Error('hook failed');
+        },
+      },
+    });
+    await pool.start();
+    try {
+      await waitFor(async () => (await succeeded()) === 3);
+      await sleep(100); // let in-flight heartbeats finish
+      watching = true;
+      await sleep(300); // several heartbeat intervals
+      expect(ids.filter((id) => beaten.has(id))).toEqual([]);
+    } finally {
+      await pool.stop();
+    }
+  });
+
   it('overlapping heartbeat and completion batches do not deadlock', async () => {
     const N = 200;
     for (let round = 0; round < 15; round++) {
