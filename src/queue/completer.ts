@@ -113,12 +113,14 @@ export class BatchCompleter {
         if (this.closed) return;
         this.queue.splice(0, batch.length);
         for (const { job, onSettled } of batch) {
-          if (written.has(job.lease_token)) {
-            jobsFinished.inc({ queue: job.queue, type: job.type, outcome: 'succeeded' });
-            onSettled('succeeded');
-          } else {
-            stale(job, 'complete');
-            onSettled('stale');
+          const ok = written.has(job.lease_token);
+          if (ok) jobsFinished.inc({ queue: job.queue, type: job.type, outcome: 'succeeded' });
+          else stale(job, 'complete');
+          try {
+            onSettled(ok ? 'succeeded' : 'stale');
+          } catch (err) {
+            // One caller's hook must not leave the rest of the batch unsettled.
+            console.error(`[completer] settle callback for job ${job.id} threw:`, (err as Error).message);
           }
         }
         this.releaseWaiters();

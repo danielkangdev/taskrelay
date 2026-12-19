@@ -168,6 +168,28 @@ describe('test 10: batched completion', () => {
     expect(await staleCount('complete')).toBe(before);
   });
 
+  it('a throwing settle callback does not stop the rest of the batch from settling', async () => {
+    await enqueueMany(t.db, 'default', 'bench', 3);
+    const jobs = await claim(t.db, { queue: 'default', workerId: 'A', leaseMs: 60_000, limit: 3 });
+    const settled: string[] = [];
+    const completer = new BatchCompleter(t.db, { maxPending: 10 });
+    for (const [i, j] of jobs.entries()) {
+      void completer.add(j, () => {
+        settled.push(j.id);
+        if (i === 0) throw new Error('hook failed');
+      });
+    }
+    await completer.drain();
+    expect(settled.sort()).toEqual(jobs.map((j) => j.id).sort());
+    // The completer still works afterwards.
+    await enqueueMany(t.db, 'default', 'bench', 1);
+    const [more] = await claim(t.db, { queue: 'default', workerId: 'A', leaseMs: 60_000 });
+    let ok = false;
+    await completer.add(more!, (o) => (ok = o === 'succeeded'));
+    await completer.drain();
+    expect(ok).toBe(true);
+  });
+
   it('overlapping heartbeat and completion batches do not deadlock', async () => {
     const N = 200;
     for (let round = 0; round < 15; round++) {
