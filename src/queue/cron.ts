@@ -51,8 +51,10 @@ export function parseCron(expr: string): Cron {
 }
 
 const MINUTE = 60_000;
-// The longest gap between matches is 8 years (29 February around 2100).
-const HORIZON_YEARS = 9;
+// The longest gap between matches is 40 years: 29 February on a given weekday
+// (e.g. "0 0 29 2 0"), across a century year that is not a leap year. Checked
+// over a full 400-year Gregorian cycle. Searching one year further is enough.
+const HORIZON_YEARS = 41;
 
 /** First matching minute strictly after `after`. Throws if the expression never matches. */
 export function nextTick(expr: string, after: Date): Date {

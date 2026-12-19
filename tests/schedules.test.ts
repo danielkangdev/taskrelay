@@ -31,6 +31,9 @@ describe('cron expressions', () => {
     ['0 0 * * 7', '2026-12-19T00:00:00Z', '2026-12-20T00:00:00.000Z'], // 7 = Sunday
     ['0 0 13 * 5', '2026-12-12T00:00:00Z', '2026-12-13T00:00:00.000Z'], // both day fields: either matches
     ['0 0 13 * 5', '2026-12-13T00:00:00Z', '2026-12-18T00:00:00.000Z'],
+    // A "*"-prefixed field keeps cron's AND rule: 29 February that is a Sunday, 28 or 40 years apart.
+    ['0 0 29 2 */7', '2032-02-29T00:00:00Z', '2060-02-29T00:00:00.000Z'],
+    ['0 0 29 2 */7', '2088-02-29T00:00:00Z', '2128-02-29T00:00:00.000Z'],
   ])('%s after %s is %s', (cron, after, expected) => expect(next(cron, after)).toBe(expected));
 
   it.each(['* * * *', '60 * * * *', '* 24 * * *', '* * 0 * *', '* * * 13 *', '* * * * 8', '*/0 * * * *', '9-5 * * * *', 'a * * * *', '1,,2 * * * *'])(
