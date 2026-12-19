@@ -282,7 +282,9 @@ docker compose run --rm -e E5_REP=1 bench node dist/bench/e5-completion.js      
 docker compose run --rm -e E6_INDEXES=new -e E6_BACKGROUND=1000000 -e E6_REP=1 bench node dist/bench/e6-indexes.js
 docker compose run --rm -e E2_COMPLETE_BUFFER=100 -e RESULT_TAG=_buffer100 -e REPEATS=1 bench node dist/bench/e2-claim-strategies.js
 E4_COMPLETE_BUFFER=100 E4_SIM_MS=0 E4_LOOPS=4 RESULT_TAG=_buffer100_fast npm run bench:e4
-``` Benchmarks run in a container on the compose network on purpose. Running them from the Windows host through Docker Desktop's port proxy cut throughput by more than half and ran out of ephemeral ports (`EADDRINUSE`).
+```
+
+Benchmarks run in a container on the compose network on purpose. Running them from the Windows host through Docker Desktop's port proxy cut throughput by more than half and ran out of ephemeral ports (`EADDRINUSE`).
 
 ## Prior art
 
