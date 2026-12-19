@@ -67,9 +67,58 @@ export async function environment(db: Db) {
 
 /** CPU time consumed by the PostgreSQL container (cgroup v2), in microseconds. */
 export async function dbCpuUsec(db: Db): Promise<number> {
-  const { rows } = await db.query<{ v: string }>(`SELECT pg_read_file('/sys/fs/cgroup/cpu.stat') AS v`);
+  // NaN where PostgreSQL does not run in a cgroup-v2 container (e.g. a local trial run).
+  const rows = await db
+    .query<{ v: string }>(`SELECT pg_read_file('/sys/fs/cgroup/cpu.stat') AS v`)
+    .then((r) => r.rows)
+    .catch(() => [{ v: '' }]);
   const m = /usage_usec (\d+)/.exec(rows[0]!.v);
   return m ? Number(m[1]) : NaN;
+}
+
+/** Current WAL insert position; the difference of two is the exact WAL volume in between. */
+export async function walLsn(db: Db): Promise<string> {
+  return (await db.query<{ lsn: string }>('SELECT pg_current_wal_insert_lsn()::text AS lsn')).rows[0]!.lsn;
+}
+
+export async function walBytesSince(db: Db, lsn: string): Promise<number> {
+  const { rows } = await db.query<{ n: string }>('SELECT pg_wal_lsn_diff(pg_current_wal_insert_lsn(), $1::pg_lsn) AS n', [lsn]);
+  return Number(rows[0]!.n);
+}
+
+/**
+ * Committed transactions in this database. Backends report this counter lazily
+ * (at most once a second, and at exit), so read it only after the connections
+ * that did the work have been closed.
+ */
+export async function xactCommits(db: Db): Promise<number> {
+  await db.query('SELECT pg_stat_clear_snapshot()');
+  const { rows } = await db.query<{ n: string }>('SELECT xact_commit AS n FROM pg_stat_database WHERE datname = current_database()');
+  return Number(rows[0]!.n);
+}
+
+/** Close a pool and wait until its backends have exited (and so reported their statistics). */
+export async function endAndWait(pool: Db, observer: Db): Promise<void> {
+  await pool.end();
+  for (let i = 0; i < 100; i++) {
+    const { rows } = await observer.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM pg_stat_activity
+       WHERE datname = current_database() AND backend_type = 'client backend' AND pid <> pg_backend_pid()
+         AND application_name = 'bench-workers'`,
+    );
+    if (rows[0]!.n === 0) return;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
+
+/** A separate pool for the worker loops of one run, recognisable in pg_stat_activity. */
+export function workerPool(max: number): Db {
+  const db = createPool(DATABASE_URL, max);
+  db.on('connect', (c) => {
+    void c.query(`SET application_name = 'bench-workers'`);
+    if (SYNC_COMMIT === 'off') void c.query('SET synchronous_commit = off');
+  });
+  return db;
 }
 
 export async function resetStats(db: Db): Promise<void> {
