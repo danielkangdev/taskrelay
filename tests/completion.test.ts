@@ -1,0 +1,185 @@
+import { spawn } from 'node:child_process';
+import { describe, expect, it } from 'vitest';
+import type { Db } from '../src/db/pool.js';
+import { claim } from '../src/queue/claim.js';
+import { completeJobs, heartbeat } from '../src/queue/complete.js';
+import { BatchCompleter } from '../src/queue/completer.js';
+import { enqueue, enqueueMany } from '../src/queue/enqueue.js';
+import { reapExpired } from '../src/queue/reaper.js';
+import { defaultHandlers } from '../src/worker/handlers/index.js';
+import { WorkerPool } from '../src/worker/pool.js';
+import { defaultWorkerConfig } from '../src/config.js';
+import { TEST_DATABASE_URL } from './env.js';
+import { sleep, staleCount, useDb, waitFor } from './helpers.js';
+
+const t = useDb();
+const succeeded = () => t.count(`SELECT count(*) AS n FROM jobs WHERE status = 'succeeded'`);
+const isBatchCompletion = (sql: unknown) => typeof sql === 'string' && sql.includes('WITH held') && sql.includes(`'succeeded'`);
+
+/** The real pool, with `intercept` around every batched completion write. */
+function dbWith(intercept: (run: () => Promise<unknown>) => Promise<unknown>): Db {
+  return new Proxy(t.db, {
+    get(target, prop) {
+      const v = Reflect.get(target, prop, target) as unknown;
+      if (prop !== 'query') return typeof v === 'function' ? v.bind(target) : v;
+      return (sql: string, params: unknown[]) => {
+        const run = () => target.query(sql, params);
+        return isBatchCompletion(sql) ? intercept(run) : run();
+      };
+    },
+  });
+}
+
+function poolOn(db: Db, cfg: Parameters<typeof defaultWorkerConfig>[0]): WorkerPool {
+  const base = { concurrency: 1, leaseMs: 5_000, heartbeatMs: 1_000, pollIntervalMs: 100, reaperIntervalMs: 100 };
+  return new WorkerPool(db, defaultWorkerConfig({ ...base, ...cfg }), defaultHandlers, { crashMode: 'stop' });
+}
+
+describe('test 10: batched completion', () => {
+  it('8 loops sharing one completer still run 2,000 jobs exactly once each', async () => {
+    await enqueueMany(t.db, 'default', 'bench', 2_000, `'{"mode":"write"}'::jsonb`);
+    await t.startPool({ concurrency: 8, batchSize: 10, completeBuffer: 100 });
+    await waitFor(async () => (await succeeded()) === 2_000, { timeoutMs: 60_000 });
+    expect(await t.count('SELECT count(*) AS n FROM job_runs')).toBe(2_000);
+    expect(await t.count('SELECT count(*) AS n FROM reports')).toBe(2_000);
+    expect(await t.count('SELECT count(*) AS n FROM jobs WHERE attempts <> 1')).toBe(0);
+  });
+
+  it('fences every row of a batch on its own', async () => {
+    await enqueueMany(t.db, 'default', 'bench', 3);
+    const held = await claim(t.db, { queue: 'default', workerId: 'A', leaseMs: 60_000, limit: 3 });
+    const lost = held[1]!;
+    await t.db.query(`UPDATE jobs SET lease_expires_at = now() - interval '1 s' WHERE id = $1`, [lost.id]);
+    await reapExpired(t.db);
+    const [b] = await claim(t.db, { queue: 'default', workerId: 'B', leaseMs: 60_000 });
+    expect(b!.id).toBe(lost.id);
+
+    const before = await staleCount('complete');
+    const outcomes: string[] = [];
+    const completer = new BatchCompleter(t.db, { maxPending: 10 });
+    for (const j of held) void completer.add(j, (o) => outcomes.push(o));
+    await completer.drain();
+
+    expect(outcomes.sort()).toEqual(['stale', 'succeeded', 'succeeded']);
+    expect(await staleCount('complete')).toBe(before + 1);
+    expect(await t.job(lost.id)).toMatchObject({ status: 'running', locked_by: 'B', lease_token: b!.lease_token });
+    expect(await succeeded()).toBe(2);
+  });
+
+  it('SIGKILL loses at most the buffer plus one job per loop, and those jobs run again', async () => {
+    const BUFFER = 5;
+    const LOOPS = 1;
+    const first = await enqueue(t.db, { type: 'bench', payload: { mode: 'sleep', ms: 1_000 }, priority: 10 });
+    await enqueueMany(t.db, 'default', 'bench', 20, `'{"mode":"write"}'::jsonb`);
+    const child = spawn(process.execPath, ['--import', 'tsx', 'src/main.ts', 'worker'], {
+      env: {
+        ...process.env,
+        DATABASE_URL: TEST_DATABASE_URL,
+        WORKER_CONCURRENCY: String(LOOPS),
+        COMPLETE_BUFFER: String(BUFFER),
+        LEASE_MS: '3000',
+        METRICS_PORT: '0',
+        TASKRELAY_FAULTS: '',
+      },
+      stdio: 'inherit',
+    });
+    const exited = new Promise((r) => child.on('exit', r));
+    const locker = await t.db.connect();
+    const runs = () => t.count('SELECT count(*) AS n FROM job_runs');
+    let executed: number;
+    try {
+      await waitFor(async () => (await t.job(first.job.id)).status === 'running', { timeoutMs: 20_000 });
+      // Hold the first job's row so its completion write blocks; the jobs after it pile up in the buffer.
+      await locker.query('BEGIN');
+      await locker.query('SELECT 1 FROM jobs WHERE id = $1 FOR UPDATE', [first.job.id]);
+      await waitFor(async () => (await runs()) >= BUFFER + LOOPS);
+      await sleep(300);
+      executed = await runs();
+      expect(executed).toBe(BUFFER + LOOPS); // backpressure: it stopped taking jobs
+      expect(await succeeded()).toBe(0);
+      child.kill('SIGKILL');
+      await exited;
+    } finally {
+      child.kill('SIGKILL');
+      await locker.query('ROLLBACK');
+      locker.release();
+    }
+
+    await t.startPool({ concurrency: 2, completeBuffer: BUFFER });
+    await waitFor(async () => (await succeeded()) === 21, { timeoutMs: 20_000 });
+    const duplicates = (await runs()) - 21;
+    // The server may still finish the blocked one-row write after the client died.
+    expect(duplicates).toBeGreaterThanOrEqual(executed - 1);
+    expect(duplicates).toBeLessThanOrEqual(BUFFER + LOOPS);
+    expect(await t.count('SELECT count(*) AS n FROM reports')).toBe(20);
+  });
+
+  it('a finished job keeps its lease while its completion write is stalled', async () => {
+    await enqueueMany(t.db, 'default', 'bench', 5, `'{"mode":"write"}'::jsonb`);
+    // The write takes 4x the lease to reach the server. Only heartbeats keep the jobs ours.
+    const db = dbWith(async (run) => (await sleep(1_600), run()));
+    const pool = poolOn(db, { completeBuffer: 10, leaseMs: 400, heartbeatMs: 100 });
+    await pool.start();
+    await waitFor(async () => (await succeeded()) === 5);
+    await pool.stop();
+    expect(await t.count('SELECT count(*) AS n FROM job_runs')).toBe(5);
+  });
+
+  it('graceful shutdown writes the buffered completions before it returns', async () => {
+    await enqueueMany(t.db, 'default', 'bench', 5);
+    const pool = poolOn(dbWith(async (run) => (await sleep(500), run())), { completeBuffer: 10 });
+    await pool.start();
+    await waitFor(async () => (await t.count('SELECT count(*) AS n FROM job_runs')) === 5);
+    await pool.stop();
+    expect(await succeeded()).toBe(5);
+  });
+
+  it('a shutdown timeout does not requeue jobs that already finished', async () => {
+    const { job } = await enqueue(t.db, { type: 'bench' });
+    const pool = poolOn(dbWith(() => new Promise(() => undefined)), { completeBuffer: 10, shutdownTimeoutMs: 200 });
+    await pool.start();
+    await waitFor(async () => (await t.count('SELECT count(*) AS n FROM job_runs')) === 1);
+    await sleep(50);
+    await pool.stop();
+    expect((await t.job(job.id)).status).toBe('running'); // left to its lease
+  });
+
+  it('a failed write is retried, and one that had committed is not reported as stale', async () => {
+    await enqueueMany(t.db, 'default', 'bench', 3);
+    const jobs = await claim(t.db, { queue: 'default', workerId: 'A', leaseMs: 60_000, limit: 3 });
+    const before = await staleCount('complete');
+    let calls = 0;
+    const db = dbWith(async (run) => {
+      calls++;
+      if (calls === 1) throw new Error('connection refused'); // never reached the server
+      const res = await run();
+      if (calls === 2) throw new Error('connection reset'); // committed, reply lost
+      return res;
+    });
+    const outcomes: string[] = [];
+    const completer = new BatchCompleter(db, { maxPending: 10, retryBaseMs: 5 });
+    for (const j of jobs) void completer.add(j, (o) => outcomes.push(o));
+    await completer.drain();
+    expect(calls).toBeGreaterThanOrEqual(3);
+    expect(outcomes).toEqual(['succeeded', 'succeeded', 'succeeded']);
+    expect(await staleCount('complete')).toBe(before);
+  });
+
+  it('overlapping heartbeat and completion batches do not deadlock', async () => {
+    const N = 200;
+    for (let round = 0; round < 15; round++) {
+      await t.db.query('TRUNCATE jobs');
+      await enqueueMany(t.db, 'default', 'bench', N);
+      const jobs = await claim(t.db, { queue: 'default', workerId: 'A', leaseMs: 60_000, limit: N });
+      const reversed = [...jobs].reverse();
+      const results = await Promise.all([
+        heartbeat(t.db, jobs, 60_000),
+        heartbeat(t.db, reversed, 60_000),
+        heartbeat(t.db, jobs, 60_000),
+        completeJobs(t.db, reversed),
+      ]);
+      // A concurrent lease extension must not make a completion miss rows either.
+      expect(results[3].size).toBe(N);
+    }
+  });
+});

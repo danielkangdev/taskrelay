@@ -19,6 +19,7 @@ const EnvSchema = z.object({
   QUEUE: z.string().default('default'),
   WORKER_CONCURRENCY: int(4),
   WORKER_BATCH_SIZE: int(1),
+  COMPLETE_BUFFER: int(0), // 0 = write each completion before taking the next job
   LEASE_MS: int(30_000),
   HEARTBEAT_MS: int(0), // 0 = LEASE_MS / 3
   POLL_INTERVAL_MS: int(1_000),
@@ -35,6 +36,8 @@ export interface WorkerConfig {
   queue: string;
   concurrency: number;
   batchSize: number;
+  /** Finished jobs per process that may wait for a batched completion write; 0 = no batching. */
+  completeBuffer: number;
   leaseMs: number;
   heartbeatMs: number;
   pollIntervalMs: number;
@@ -56,6 +59,7 @@ export function workerConfigFromEnv(env: NodeJS.ProcessEnv = process.env): Worke
     queue: e.QUEUE,
     concurrency: Math.max(1, e.WORKER_CONCURRENCY),
     batchSize: Math.max(1, e.WORKER_BATCH_SIZE),
+    completeBuffer: e.COMPLETE_BUFFER,
     leaseMs: e.LEASE_MS,
     heartbeatMs: e.HEARTBEAT_MS || Math.floor(e.LEASE_MS / 3),
     pollIntervalMs: e.POLL_INTERVAL_MS,

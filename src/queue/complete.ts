@@ -11,7 +11,8 @@ import { type ClaimedJob, type Job, notifyChannel } from './types.js';
  */
 const FENCE = `id = $1 AND lease_token = $2 AND status = 'running'`;
 
-function stale(job: ClaimedJob, op: string): void {
+/** Count and log a write rejected by the fence. */
+export function stale(job: ClaimedJob, op: string): void {
   staleCompletions.inc({ queue: job.queue, op });
   console.warn(`[taskrelay] stale ${op} rejected: job=${job.id} worker=${job.locked_by}`);
 }
@@ -29,6 +30,37 @@ export async function completeJob(db: Queryable, job: ClaimedJob): Promise<boole
   }
   jobsFinished.inc({ queue: job.queue, type: job.type, outcome: 'succeeded' });
   return true;
+}
+
+/*
+ * A batch write locks several rows, and a heartbeat and a completion batch can
+ * cover the same jobs at the same time. Both take the row locks in id order
+ * first, so they queue behind each other instead of deadlocking.
+ */
+const LOCK_HELD = `held AS (
+  SELECT j.id FROM unnest($1::uuid[], $2::uuid[]) AS h(id, token)
+  JOIN jobs j ON j.id = h.id AND j.lease_token = h.token AND j.status = 'running'
+  ORDER BY j.id
+  FOR UPDATE OF j
+)`;
+
+const idsAndTokens = (jobs: ClaimedJob[]) => [jobs.map((j) => j.id), jobs.map((j) => j.lease_token)];
+
+/**
+ * Mark several held jobs succeeded in one statement, so in one commit. Each row
+ * is fenced on its own: a job whose lease was lost is left out without affecting
+ * the others. Returns the lease tokens whose jobs were completed.
+ */
+export async function completeJobs(db: Queryable, jobs: ClaimedJob[]): Promise<Set<string>> {
+  if (jobs.length === 0) return new Set();
+  const res = await db.query<{ lease_token: string }>(
+    `WITH ${LOCK_HELD}
+     UPDATE jobs j SET status = 'succeeded', finished_at = now(), lease_expires_at = NULL, last_error = NULL
+     FROM held WHERE j.id = held.id
+     RETURNING j.lease_token`,
+    idsAndTokens(jobs),
+  );
+  return new Set(res.rows.map((r) => r.lease_token));
 }
 
 export type FailOutcome = 'retried' | 'dead' | 'stale';
@@ -67,17 +99,17 @@ export async function failJob(
   return outcome;
 }
 
-/** Extend the lease of held jobs. Returns the ids we still own; any others were lost. */
+/** Extend the lease of held jobs. Returns the lease tokens still valid; any others were lost. */
 export async function heartbeat(db: Queryable, jobs: ClaimedJob[], leaseMs: number): Promise<Set<string>> {
   if (jobs.length === 0) return new Set();
-  const res = await db.query<{ id: string }>(
-    `UPDATE jobs j SET lease_expires_at = now() + make_interval(secs => $3::float8 / 1000)
-     FROM unnest($1::uuid[], $2::uuid[]) AS h(id, token)
-     WHERE j.id = h.id AND j.lease_token = h.token AND j.status = 'running'
-     RETURNING j.id`,
-    [jobs.map((j) => j.id), jobs.map((j) => j.lease_token), leaseMs],
+  const res = await db.query<{ lease_token: string }>(
+    `WITH ${LOCK_HELD}
+     UPDATE jobs j SET lease_expires_at = now() + make_interval(secs => $3::float8 / 1000)
+     FROM held WHERE j.id = held.id
+     RETURNING j.lease_token`,
+    [...idsAndTokens(jobs), leaseMs],
   );
-  return new Set(res.rows.map((r) => r.id));
+  return new Set(res.rows.map((r) => r.lease_token));
 }
 
 /** Count a heartbeat that found the lease gone (exported for the worker). */

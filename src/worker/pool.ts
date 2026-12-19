@@ -3,6 +3,7 @@ import os from 'node:os';
 import type pg from 'pg';
 import type { WorkerConfig } from '../config.js';
 import type { Db } from '../db/pool.js';
+import { BatchCompleter } from '../queue/completer.js';
 import { reapExpired } from '../queue/reaper.js';
 import { notifyChannel } from '../queue/types.js';
 import type { HandlerRegistry } from './handlers/types.js';
@@ -25,6 +26,7 @@ export interface PoolOptions {
 export class WorkerPool {
   readonly workers: Worker[] = [];
   readonly wakeup = new Wakeup();
+  private readonly completer?: BatchCompleter;
   private listener?: pg.PoolClient;
   private reaperTimer?: NodeJS.Timeout;
   private stopped = false;
@@ -38,8 +40,11 @@ export class WorkerPool {
   ) {
     // Boot id: a restarted container keeps its hostname and PID 1, so add randomness.
     const prefix = opts.idPrefix ?? `${os.hostname()}-${process.pid}-${randomBytes(2).toString('hex')}`;
+    if (cfg.completeBuffer > 0) this.completer = new BatchCompleter(db, { maxPending: cfg.completeBuffer });
     for (let i = 0; i < cfg.concurrency; i++) {
-      this.workers.push(new Worker(db, `${prefix}-${i}`, cfg, handlers, this.wakeup, opts.hooks, opts.crashMode));
+      this.workers.push(
+        new Worker(db, `${prefix}-${i}`, cfg, handlers, this.wakeup, opts.hooks, opts.crashMode, this.completer),
+      );
     }
   }
 
@@ -81,6 +86,7 @@ export class WorkerPool {
       // Handlers were aborted; give the loops a moment to observe it.
       await Promise.race([all, new Promise((r) => setTimeout(r, 2_000))]);
     }
+    this.completer?.close();
     if (this.listener) {
       this.listener.release(true);
       this.listener = undefined;
