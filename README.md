@@ -18,6 +18,15 @@ POST /jobs ──► jobs table ──► N workers: claim (SKIP LOCKED) ─► 
                    └──────────── reaper: expired lease → queued / dead ◄─────────── crash ────────┘
 ```
 
+## Results at a glance
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/results-dark.svg">
+  <img alt="Throughput grows from 283 to 3,052 jobs/s (batch 1) and 472 to 3,865 jobs/s (batch 10) from 1 to 64 workers; median wake-up latency is 447 ms with fixed polling, 148 ms with jitter, 3.3 ms with LISTEN/NOTIFY" src="docs/img/results-light.svg">
+</picture>
+
+Measured on a laptop with durable commits (`synchronous_commit=on`). In the chaos run, 43 workers were killed with SIGKILL across 10,000 jobs: none were lost or stuck, and no report row was duplicated. Method and full tables in [Results](#results).
+
 ## Architecture
 
 ```mermaid
