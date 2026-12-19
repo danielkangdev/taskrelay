@@ -105,3 +105,29 @@ describe('partial indexes', () => {
     expect(rows.map((r) => r['QUERY PLAN']).join('\n')).toContain(index);
   });
 });
+
+describe('idempotent enqueue with retention', () => {
+  it('a job pruned between the conflicting insert and the lookup is enqueued again', async () => {
+    await enqueue(t.db, { type: 'bench', idempotencyKey: 'k' });
+    await t.db.query(`UPDATE jobs SET status = 'succeeded', finished_at = now() - interval '2 days'`);
+    let pruned = false;
+    // The pruner runs exactly between the insert that found the key taken and the lookup.
+    const racing = new Proxy(t.db, {
+      get(target, prop) {
+        const v = Reflect.get(target, prop, target) as unknown;
+        if (prop !== 'query') return typeof v === 'function' ? v.bind(target) : v;
+        return async (sql: string, params: unknown[]) => {
+          if (!pruned && typeof sql === 'string' && sql.startsWith('SELECT * FROM jobs WHERE queue = $1 AND idempotency_key')) {
+            pruned = true;
+            await pruneAll(target, keep);
+          }
+          return target.query(sql, params);
+        };
+      },
+    });
+    const again = await enqueue(racing, { type: 'bench', idempotencyKey: 'k' });
+    expect(pruned).toBe(true);
+    expect(again.created).toBe(true);
+    expect(await jobs()).toBe(1);
+  });
+});

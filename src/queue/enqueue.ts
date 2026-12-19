@@ -27,9 +27,20 @@ export interface EnqueueResult {
  * INSERT commits, so a worker can never be woken for a row it cannot see yet.
  * With an idempotency key, a conflicting insert does nothing and the existing
  * row is returned instead (ON CONFLICT waits for a concurrent inserter to
- * commit, so the follow-up SELECT always finds it).
+ * commit, so the follow-up SELECT finds it unless the pruner deleted it in
+ * between; then the key is free and the insert is tried again).
  */
 export async function enqueue(db: Queryable, input: EnqueueInput): Promise<EnqueueResult> {
+  // With retention on, the pruner can delete the conflicting job between the
+  // INSERT and the lookup. The key is then free, so the insert is tried again.
+  for (let attempt = 1; ; attempt++) {
+    const r = await tryEnqueue(db, input);
+    if (r) return r;
+    if (attempt >= 3) throw new Error('idempotent enqueue conflict but no existing row found');
+  }
+}
+
+async function tryEnqueue(db: Queryable, input: EnqueueInput): Promise<EnqueueResult | undefined> {
   const queue = input.queue ?? 'default';
   const inserted = await db.query<Job>(
     `WITH ins AS (
@@ -61,8 +72,7 @@ export async function enqueue(db: Queryable, input: EnqueueInput): Promise<Enque
     queue,
     input.idempotencyKey,
   ]);
-  if (!existing.rows[0]) throw new Error('idempotent enqueue conflict but no existing row found');
-  return { job: existing.rows[0], created: false };
+  return existing.rows[0] ? { job: existing.rows[0], created: false } : undefined;
 }
 
 /** Bulk insert for experiments and the demo: `count` jobs in one statement, one NOTIFY. */
