@@ -1,6 +1,14 @@
 # TaskRelay
 
-[![CI](https://github.com/K949406124/taskrelay/actions/workflows/ci.yml/badge.svg)](https://github.com/K949406124/taskrelay/actions/workflows/ci.yml)
+[![CI](https://github.com/danielkangdev/taskrelay/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/danielkangdev/taskrelay/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![TypeScript 6](https://img.shields.io/badge/TypeScript-6-3178C6?logo=typescript&logoColor=white)](tsconfig.json)
+[![Node.js 22](https://img.shields.io/badge/Node.js-22-5FA04E?logo=nodedotjs&logoColor=white)](package.json)
+![PostgreSQL 16](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white)
+![Fastify 5](https://img.shields.io/badge/Fastify-5-000000?logo=fastify&logoColor=white)
+[![Vitest](https://img.shields.io/badge/tests-Vitest-6E9F18?logo=vitest&logoColor=white)](tests)
+![Prometheus](https://img.shields.io/badge/metrics-Prometheus-E6522C?logo=prometheus&logoColor=white)
+[![Docker Compose](https://img.shields.io/badge/Docker-compose-2496ED?logo=docker&logoColor=white)](docker-compose.yml)
 
 A PostgreSQL-backed background job system (TypeScript, Node.js 22, PostgreSQL 16) built to show that its correctness claims hold, with tests and measurements for each one. Concurrent workers never run the same job at the same time. Crashed workers' jobs come back. A worker that lost its lease can't overwrite the new owner. Re-executions don't duplicate writes.
 
@@ -242,3 +250,7 @@ TaskRelay was written from scratch after reading two mature PostgreSQL job queue
 - **Exactly-once is not offered.** It would need the side effect and the acknowledgement in one transaction, which only works when the side effect is in the same database, or a transactional outbox on the consumer side. Both cost throughput and generality.
 - **Fencing covers the job row, not external systems.** A zombie worker can still call an external API. Handlers should honour `ctx.signal`, which is aborted when the lease is lost, and use idempotency keys downstream.
 - **Clock.** Leases use the database clock (`now()`), never worker clocks, so worker clock skew is irrelevant. The heartbeat interval must still stay well below the lease.
+
+## License
+
+[MIT](LICENSE)
