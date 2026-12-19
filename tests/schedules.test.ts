@@ -4,7 +4,7 @@ import { createPool } from '../src/db/pool.js';
 import { nextTick, parseCron } from '../src/queue/cron.js';
 import { type ScheduleInput, enqueueNextDue, listSchedules, putSchedule, runDueSchedules } from '../src/queue/schedules.js';
 import { TEST_DATABASE_URL } from './env.js';
-import { useDb, waitFor } from './helpers.js';
+import { useDb, waitFor, within } from './helpers.js';
 
 const t = useDb();
 const app = buildServer(t.db);
@@ -61,15 +61,18 @@ describe('test 11: one job per schedule tick', () => {
     const own = createPool(TEST_DATABASE_URL, 1);
     const doomed = await own.connect();
     doomed.on('error', () => undefined);
-    await doomed.query('BEGIN');
-    expect(await enqueueNextDue(doomed)).toBe(true);
-    // While it is undecided, another scheduler neither waits for it nor fires the tick again.
-    expect(await runDueSchedules(t.db)).toBe(0);
-    // The server sees a dead client exactly like this: the backend ends without a COMMIT.
     const { rows } = await doomed.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
-    await t.db.query('SELECT pg_terminate_backend($1)', [rows[0]!.pid]);
-    doomed.release(true);
-    await own.end();
+    try {
+      await doomed.query('BEGIN');
+      expect(await enqueueNextDue(doomed)).toBe(true);
+      // While it is undecided, another scheduler neither waits for it nor fires the tick again.
+      expect(await within(2_000, runDueSchedules(t.db))).toBe(0);
+    } finally {
+      // The server sees a dead client exactly like this: the backend ends without a COMMIT.
+      await t.db.query('SELECT pg_terminate_backend($1)', [rows[0]!.pid]);
+      doomed.release(true);
+      await own.end();
+    }
 
     await waitFor(async () => (await runDueSchedules(t.db)) === 1);
     expect(await jobs()).toBe(1);

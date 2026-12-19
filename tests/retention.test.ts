@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { defaultWorkerConfig } from '../src/config.js';
 import { enqueue } from '../src/queue/enqueue.js';
 import { pruneAll, pruneOnce } from '../src/queue/pruner.js';
-import { sleep, useDb, waitFor } from './helpers.js';
+import { sleep, useDb, waitFor, within } from './helpers.js';
 
 const t = useDb();
 const HOUR = 3_600_000;
@@ -52,13 +52,15 @@ describe('test 12: retention', () => {
     const { rows } = await t.db.query<{ id: string }>('SELECT id FROM jobs LIMIT 1');
     const id = rows[0]!.id;
     const c = await t.db.connect();
+    let committed = false;
     try {
       await c.query('BEGIN');
-      await c.query(`SET LOCAL idle_in_transaction_session_timeout = '10s'`);
       await c.query(`UPDATE jobs SET status = 'queued', attempts = 0, finished_at = NULL WHERE id = $1`, [id]);
-      expect(await pruneOnce(t.db, keep)).toBe(1);
+      expect(await within(2_000, pruneOnce(t.db, keep))).toBe(1);
       await c.query('COMMIT');
+      committed = true;
     } finally {
+      if (!committed) await c.query('ROLLBACK');
       c.release();
     }
     expect(await pruneOnce(t.db, keep)).toBe(0);
