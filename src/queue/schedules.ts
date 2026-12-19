@@ -80,7 +80,7 @@ export async function deleteSchedule(db: Queryable, name: string): Promise<boole
  * If several ticks were missed (no worker was running), one job is enqueued for
  * the oldest and the schedule continues from now; there is no burst of old jobs.
  */
-export async function enqueueNextDue(tx: Queryable): Promise<boolean> {
+export async function enqueueNextDue(tx: Queryable, onEnqueued: (schedule: string) => void = () => undefined): Promise<boolean> {
   const { rows } = await tx.query<Schedule & { now: Date }>(
     `SELECT *, now() AS now FROM schedules
      WHERE enabled AND next_run_at <= now()
@@ -109,13 +109,19 @@ export async function enqueueNextDue(tx: Queryable): Promise<boolean> {
     schedule: { name: s.name, tick: s.next_run_at },
   });
   await tx.query('UPDATE schedules SET next_run_at = $2, last_enqueued_at = now() WHERE name = $1', [s.name, next]);
-  scheduledEnqueues.inc({ schedule: s.name });
+  onEnqueued(s.name);
   return true;
 }
 
 /** Fire every due schedule, one transaction each. Every worker process runs this on a timer. */
 export async function runDueSchedules(db: Db): Promise<number> {
   let n = 0;
-  while (await withTx(db, enqueueNextDue)) n++;
-  return n;
+  for (;;) {
+    let enqueued: string | undefined;
+    const fired = await withTx(db, (tx) => enqueueNextDue(tx, (name) => (enqueued = name)));
+    if (!fired) return n;
+    // Counted only once the transaction has committed.
+    if (enqueued) scheduledEnqueues.inc({ schedule: enqueued });
+    n++;
+  }
 }

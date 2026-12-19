@@ -21,7 +21,7 @@ export const resultSuffix = (SYNC_COMMIT === 'off' ? '_async_commit' : '') + (pr
 
 export function benchPool(max: number): Db {
   const db = createPool(DATABASE_URL, max);
-  if (SYNC_COMMIT === 'off') db.on('connect', (c) => void c.query('SET synchronous_commit = off'));
+  if (SYNC_COMMIT === 'off') db.on('connect', (c) => void c.query('SET synchronous_commit = off').catch((e: Error) => console.error('[bench] SET failed:', e.message)));
   return db;
 }
 
@@ -115,8 +115,9 @@ export async function endAndWait(pool: Db, observer: Db): Promise<void> {
 export function workerPool(max: number): Db {
   const db = createPool(DATABASE_URL, max);
   db.on('connect', (c) => {
-    void c.query(`SET application_name = 'bench-workers'`);
-    if (SYNC_COMMIT === 'off') void c.query('SET synchronous_commit = off');
+    const warn = (e: Error) => console.error('[bench] SET failed:', e.message);
+    void c.query(`SET application_name = 'bench-workers'`).catch(warn);
+    if (SYNC_COMMIT === 'off') void c.query('SET synchronous_commit = off').catch(warn);
   });
   return db;
 }
