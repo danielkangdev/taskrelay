@@ -19,6 +19,7 @@
     "api": "tsx src/main.ts api",
     "worker": "tsx src/main.ts worker",
     "demo": "tsx scripts/demo.ts",
+    "demo:crash": "tsx scripts/crash-demo.ts",
     "bench:e1": "docker compose run --rm bench node dist/bench/e1-throughput.js",
     "bench:e2": "docker compose run --rm bench node dist/bench/e2-claim-strategies.js",
     "bench:e3": "docker compose run --rm bench node dist/bench/e3-wakeup.js",

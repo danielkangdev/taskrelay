@@ -1,0 +1,5 @@
+# Overrides for `npm run demo:crash`: its own port, so it can run next to the main stack.
+services:
+  postgres:
+    ports: !override
+      - "55432:5432"

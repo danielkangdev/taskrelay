@@ -18,6 +18,12 @@ POST /jobs ──► jobs table ──► N workers: claim (SKIP LOCKED) ─► 
                    └──────────── reaper: expired lease → queued / dead ◄─────────── crash ────────┘
 ```
 
+## Demo: kill a worker mid-job
+
+![Terminal recording: worker-3 is killed with SIGKILL while running a job; its lease expires at 6.2 s, the job goes back to the queue, worker-2 runs it, and all 40 jobs succeed with no duplicate reports](docs/img/crash-demo.gif)
+
+A recording of a real run, at real speed with the container start-up cut. The killed worker's job returns to the queue when its 5 s lease expires, then runs behind the jobs already waiting. Run it yourself with `npm ci && npm run demo:crash` (needs Docker; it uses its own containers and removes them at the end).
+
 ## Results at a glance
 
 <picture>
