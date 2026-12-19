@@ -10,7 +10,7 @@ import { defaultHandlers } from '../src/worker/handlers/index.js';
 import { WorkerPool } from '../src/worker/pool.js';
 import { defaultWorkerConfig } from '../src/config.js';
 import { TEST_DATABASE_URL } from './env.js';
-import { sleep, staleCount, useDb, waitFor, waitForProgress } from './helpers.js';
+import { sleep, staleCount, useDb, waitFor, waitForProgress, within } from './helpers.js';
 
 const t = useDb();
 const succeeded = () => t.count(`SELECT count(*) AS n FROM jobs WHERE status = 'succeeded'`);
@@ -157,12 +157,57 @@ describe('test 10: batched completion', () => {
 
   it('a shutdown timeout does not requeue jobs that already finished', async () => {
     const { job } = await enqueue(t.db, { type: 'bench' });
-    const pool = poolOn(dbWith(() => new Promise(() => undefined)), { completeBuffer: 10, shutdownTimeoutMs: 200 });
+    const pool = poolOn(dbWith(() => new Promise(() => undefined)), {
+      completeBuffer: 10,
+      shutdownTimeoutMs: 200,
+      leaseMs: 1_000,
+      heartbeatMs: 100,
+      reaperIntervalMs: 0,
+    });
     await pool.start();
     await waitFor(async () => (await t.count('SELECT count(*) AS n FROM job_runs')) === 1);
     await sleep(50);
     await pool.stop();
     expect((await t.job(job.id)).status).toBe('running'); // left to its lease
+    // The loops have ended and nothing renews the lease any more: it expires and the job comes back.
+    await within(1_000, Promise.all(pool.workers.map((w) => w.done())));
+    await sleep(1_300);
+    expect((await reapExpired(t.db)).requeued).toBe(1);
+    expect((await t.job(job.id)).status).toBe('queued');
+  });
+
+  // Windows has no catchable SIGTERM.
+  it.skipIf(process.platform === 'win32')('a worker process whose completion write hangs still exits on SIGTERM', async () => {
+    const { job } = await enqueue(t.db, { type: 'bench', payload: { mode: 'sleep', ms: 1_000 } });
+    const child = spawn(process.execPath, ['--import', 'tsx', 'src/main.ts', 'worker'], {
+      env: {
+        ...process.env,
+        DATABASE_URL: TEST_DATABASE_URL,
+        WORKER_CONCURRENCY: '1',
+        COMPLETE_BUFFER: '5',
+        SHUTDOWN_TIMEOUT_MS: '300',
+        LEASE_MS: '3000',
+        METRICS_PORT: '0',
+        TASKRELAY_FAULTS: '',
+      },
+      stdio: 'inherit',
+    });
+    const exited = new Promise<number | null>((r) => child.on('exit', (code) => r(code)));
+    const locker = await t.db.connect();
+    try {
+      await waitFor(async () => (await t.job(job.id)).status === 'running', { timeoutMs: 20_000 });
+      // Hold the row so the completion write blocks for as long as we like.
+      await locker.query('BEGIN');
+      await locker.query('SELECT 1 FROM jobs WHERE id = $1 FOR UPDATE', [job.id]);
+      await waitFor(async () => (await t.count('SELECT count(*) AS n FROM job_runs')) === 1);
+      await sleep(1_300); // the handler has returned; its write is waiting on our lock
+      child.kill('SIGTERM');
+      await within(10_000, exited);
+    } finally {
+      child.kill('SIGKILL');
+      await locker.query('ROLLBACK');
+      locker.release();
+    }
   });
 
   it('a failed write is retried, and one that had committed is not reported as stale', async () => {

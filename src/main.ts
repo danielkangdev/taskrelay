@@ -60,7 +60,8 @@ async function main(role: string | undefined): Promise<void> {
         .listen(env.METRICS_PORT);
       pool.installSignalHandlers(async () => {
         metricsServer.close();
-        await db.end();
+        // A connection stuck in a write (e.g. waiting on a row lock) would keep end() waiting forever.
+        await Promise.race([db.end(), new Promise((r) => setTimeout(r, 2_000))]);
       });
       await pool.start();
       console.log(

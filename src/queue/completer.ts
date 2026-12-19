@@ -45,6 +45,9 @@ export class BatchCompleter {
   private roomWaiters: (() => void)[] = [];
   private wakeRetry?: () => void;
   private suspectTurn = false;
+  private signalClosed!: () => void;
+  /** Resolves on close(), so drain() never waits for a write that may hang forever. */
+  private readonly closedSignal = new Promise<void>((resolve) => (this.signalClosed = resolve));
   private readonly maxBatch: number;
   private readonly retryBaseMs: number;
   private readonly retryCapMs: number;
@@ -72,15 +75,16 @@ export class BatchCompleter {
     }
   }
 
-  /** Resolves when everything queued so far is written (or the completer was closed). */
+  /** Resolves when everything queued so far is written, or as soon as the completer is closed. */
   async drain(): Promise<void> {
-    while (this.pumping) await this.pumping;
+    while (this.pumping && !this.closed) await Promise.race([this.pumping, this.closedSignal]);
   }
 
   /** Give up on unwritten completions. Their leases expire and the jobs run again. */
   close(): void {
     this.closed = true;
     this.queue = [];
+    this.signalClosed();
     this.wakeRetry?.();
     this.releaseWaiters();
   }
@@ -109,6 +113,8 @@ export class BatchCompleter {
           }
           failures = 0;
         } catch (err) {
+          // Closed meanwhile: the jobs are left to their leases; neither retry nor wait.
+          if (this.closed) return;
           // The handlers already ran, so failing the jobs would be wrong. Keep
           // trying: if a lease is lost meanwhile, the fence rejects that job.
           for (const e of batch) {

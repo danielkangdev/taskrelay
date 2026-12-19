@@ -105,6 +105,9 @@ export class WorkerPool {
     clearTimeout(timer);
     if (timedOut) {
       console.warn('[pool] shutdown timeout: releasing in-flight jobs');
+      // Stop waiting for completion writes that may never return, so the loops end
+      // and stop heartbeating: finished-but-unwritten jobs are then left to their leases.
+      this.completer?.close();
       await Promise.all(this.workers.map((w) => w.releaseHeld()));
       // Handlers were aborted; give the loops a moment to observe it.
       await Promise.race([all, new Promise((r) => setTimeout(r, 2_000))]);
