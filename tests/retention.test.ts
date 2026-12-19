@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { defaultWorkerConfig } from '../src/config.js';
 import { enqueue } from '../src/queue/enqueue.js';
 import { pruneAll, pruneOnce } from '../src/queue/pruner.js';
-import { useDb, waitFor } from './helpers.js';
+import { sleep, useDb, waitFor } from './helpers.js';
 
 const t = useDb();
 const HOUR = 3_600_000;
@@ -72,6 +73,15 @@ describe('test 12: retention', () => {
     const again = await enqueue(t.db, { type: 'bench', idempotencyKey: 'k' });
     expect(again.created).toBe(true);
     expect(again.job.id).not.toBe(first.job.id);
+  });
+
+  it('is off by default: a pool with default settings deletes nothing', async () => {
+    expect(defaultWorkerConfig().retention).toEqual({ succeededMs: 0, deadMs: 0 });
+    await finished(5, 'succeeded', '10 years');
+    await finished(5, 'dead', '10 years');
+    await t.startPool({ pruneIntervalMs: 20 }); // default retention
+    await sleep(300);
+    expect(await jobs()).toBe(10);
   });
 
   it('runs in every worker process on a timer', async () => {

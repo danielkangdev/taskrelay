@@ -82,6 +82,34 @@ export async function waitFor<T>(
   }
 }
 
+/**
+ * Wait until `count()` reaches `target`. Fails as soon as the count has not
+ * risen for `stallMs`, so a hang is reported quickly, while a slow but moving
+ * run (a busy machine, slow commits) gets up to `timeoutMs`.
+ */
+export async function waitForProgress(
+  count: () => Promise<number>,
+  target: number,
+  { stallMs = 10_000, timeoutMs = 120_000, intervalMs = 100, what = 'progress' } = {},
+): Promise<void> {
+  const start = Date.now();
+  let best = -1;
+  let lastRise = start;
+  for (;;) {
+    const n = await count();
+    if (n >= target) return;
+    const now = Date.now();
+    if (n > best) {
+      best = n;
+      lastRise = now;
+    } else if (now - lastRise > stallMs) {
+      throw new Error(`${what}: stuck at ${n}/${target} for ${stallMs} ms`);
+    }
+    if (now - start > timeoutMs) throw new Error(`${what}: only ${n}/${target} after ${timeoutMs} ms`);
+    await new Promise((r) => setTimeout(r, intervalMs));
+  }
+}
+
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export async function staleCount(op?: string): Promise<number> {

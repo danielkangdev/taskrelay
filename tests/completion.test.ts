@@ -10,7 +10,7 @@ import { defaultHandlers } from '../src/worker/handlers/index.js';
 import { WorkerPool } from '../src/worker/pool.js';
 import { defaultWorkerConfig } from '../src/config.js';
 import { TEST_DATABASE_URL } from './env.js';
-import { sleep, staleCount, useDb, waitFor } from './helpers.js';
+import { sleep, staleCount, useDb, waitFor, waitForProgress } from './helpers.js';
 
 const t = useDb();
 const succeeded = () => t.count(`SELECT count(*) AS n FROM jobs WHERE status = 'succeeded'`);
@@ -36,10 +36,13 @@ function poolOn(db: Db, cfg: Parameters<typeof defaultWorkerConfig>[0]): WorkerP
 }
 
 describe('test 10: batched completion', () => {
-  it('8 loops sharing one completer still run 2,000 jobs exactly once each', async () => {
+  // Its run time is about 2,000 x 2 commits / 8 loops: 0.5 s on an idle machine,
+  // 16 s with 30 ms commits, 66 s with 100 ms commits and a buffer of 5. So it
+  // fails on a stall (no job completed for 10 s), not on a fixed run time.
+  it('8 loops sharing one completer still run 2,000 jobs exactly once each', { timeout: 150_000 }, async () => {
     await enqueueMany(t.db, 'default', 'bench', 2_000, `'{"mode":"write"}'::jsonb`);
     await t.startPool({ concurrency: 8, batchSize: 10, completeBuffer: 100 });
-    await waitFor(async () => (await succeeded()) === 2_000, { timeoutMs: 60_000 });
+    await waitForProgress(succeeded, 2_000, { stallMs: 10_000, timeoutMs: 120_000, what: 'succeeded jobs' });
     expect(await t.count('SELECT count(*) AS n FROM job_runs')).toBe(2_000);
     expect(await t.count('SELECT count(*) AS n FROM reports')).toBe(2_000);
     expect(await t.count('SELECT count(*) AS n FROM jobs WHERE attempts <> 1')).toBe(0);

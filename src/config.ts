@@ -26,8 +26,10 @@ const EnvSchema = z.object({
   REAPER_INTERVAL_MS: int(5_000),
   SCHEDULER_INTERVAL_MS: int(1_000), // 0 = this process runs no scheduler
   PRUNE_INTERVAL_MS: int(60_000), // 0 = this process runs no pruner
-  RETAIN_SUCCEEDED_MS: int(7 * 24 * 3600 * 1000), // 0 = keep forever
-  RETAIN_DEAD_MS: int(0), // 0 = keep forever
+  // Retention is opt-in. Deleting a succeeded job also ends idempotency-key
+  // dedup for it, so nothing is deleted unless these are set. 0 = keep forever.
+  RETAIN_SUCCEEDED_MS: int(0),
+  RETAIN_DEAD_MS: int(0),
   SHUTDOWN_TIMEOUT_MS: int(30_000),
   USE_NOTIFY: bool(true),
   RUN_LOG: bool(true),

@@ -16,6 +16,7 @@ export interface RetentionOptions {
  * vacuum or blocks a writer for long. SKIP LOCKED lets every worker process run
  * it, and leaves alone a dead job that is being retried at this moment.
  * Deleting a job also frees its idempotency key: retention is the dedup window.
+ * That is why retention is off unless RETAIN_SUCCEEDED_MS / RETAIN_DEAD_MS are set.
  */
 export async function pruneOnce(db: Queryable, opts: RetentionOptions, batch = 1_000): Promise<number> {
   let total = 0;
