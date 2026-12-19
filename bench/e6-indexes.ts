@@ -49,7 +49,8 @@ const REP = Number(process.env.E6_REP ?? 1);
 const db = benchPool(WORKERS + 10);
 
 async function useIndexes(kind: 'old' | 'new'): Promise<void> {
-  // resetJobs() migrated, so the partial indexes of 002 exist.
+  // An interrupted 'old' run can leave the old indexes behind; start from the migrated schema.
+  await restoreIndexes();
   if (kind === 'new') return;
   await db.query(`DROP INDEX IF EXISTS jobs_queued_idx, jobs_running_idx, jobs_succeeded_idx, jobs_dead_idx`);
   await db.query('CREATE INDEX jobs_claim_idx ON jobs (queue, status, priority DESC, run_at, id)');
@@ -93,93 +94,100 @@ async function queryMs(sql: string, params: unknown[] = []): Promise<{ p50: numb
 }
 
 await resetJobs(db);
-await useIndexes(INDEXES);
-if (BACKGROUND > 0) {
-  await db.query(
-    `INSERT INTO jobs (type, payload, status, attempts, started_at, finished_at, created_at, run_at)
-     SELECT 'bench', '{}', 'succeeded', 1, t, t, t, t
-     FROM generate_series(1, $1::int) g, LATERAL (SELECT now() - interval '2 days' - g * interval '1 ms' AS t) x`,
-    [BACKGROUND],
+try {
+  await measure();
+} finally {
+  await restoreIndexes();
+  await db.end();
+}
+
+async function measure(): Promise<void> {
+  await useIndexes(INDEXES);
+  if (BACKGROUND > 0) {
+    await db.query(
+      `INSERT INTO jobs (type, payload, status, attempts, started_at, finished_at, created_at, run_at)
+       SELECT 'bench', '{}', 'succeeded', 1, t, t, t, t
+       FROM generate_series(1, $1::int) g, LATERAL (SELECT now() - interval '2 days' - g * interval '1 ms' AS t) x`,
+      [BACKGROUND],
+    );
+  }
+  await enqueueMany(db, 'default', 'bench', JOBS, `'{"mode":"write"}'::jsonb`);
+  await db.query('VACUUM ANALYZE jobs');
+  await db.query('CHECKPOINT');
+  const sizesBefore = await indexSizes();
+  await resetStats(db);
+  const lsn0 = await walLsn(db);
+  const wdb = workerPool(WORKERS + 8);
+
+  const r = await runPool(
+    wdb,
+    { concurrency: WORKERS, batchSize: 10, completeBuffer: 0, useNotify: true, pollIntervalMs: 1_000 },
+    async (s) => (s.outcomes.succeeded ?? 0) >= JOBS,
+    { pollMs: 25 },
+  );
+  await endAndWait(wdb, db);
+  const walBytes = await walBytesSince(db, lsn0);
+  const wal = await walStats(db);
+  const { rows } = await db.query<{ secs: number }>(
+    `SELECT extract(epoch FROM max(finished_at) - $1::timestamptz)::float8 AS secs FROM jobs WHERE finished_at > now() - interval '1 day'`,
+    [r.dbStart],
+  );
+  const secs = rows[0]!.secs;
+  const top = await topStatements(db);
+  const dup = await duplicateExecutions(db);
+  const sizesAfter = await indexSizes();
+
+  const counts = {
+    metrics_group_by_queue_status: await queryMs('SELECT queue, status, count(*) AS n FROM jobs GROUP BY queue, status'),
+    queue_stats: await queryMs(
+      `SELECT status, count(*) AS n,
+              extract(epoch FROM now() - min(run_at) FILTER (WHERE status = 'queued' AND run_at <= now()))::float8
+       FROM jobs WHERE queue = $1 GROUP BY status`,
+      ['default'],
+    ),
+  };
+
+  // Prune the background jobs (the bench jobs finished just now and are kept).
+  let pruned = 0;
+  const p0 = performance.now();
+  const deadline = p0 + PRUNE_S * 1000;
+  const retention = { succeededMs: 24 * 3_600_000, deadMs: 0 };
+  while (BACKGROUND > 0 && performance.now() < deadline) {
+    const n = await pruneOnce(db, retention, 1_000);
+    if (n === 0) break;
+    pruned += n;
+  }
+  const pruneS = (performance.now() - p0) / 1000;
+
+  await writeResult(`e6_indexes_${INDEXES}_${BACKGROUND}_r${REP}${resultSuffix}`, {
+    experiment: 'E6 partial vs full indexes',
+    method:
+      `${JOBS} bench(write) jobs, ${WORKERS} worker loops, claim batch 10, COMPLETE_BUFFER 0, run log on, with ` +
+      `${BACKGROUND} succeeded jobs (finished 2 days ago) already in the table. Index sizes after VACUUM ANALYZE and ` +
+      `after the run. Count queries: EXPLAIN ANALYZE execution time, ${COUNT_REPEATS} times each, after the run. ` +
+      `Prune: pruneOnce(batch 1000, retention 1 day) until done or ${PRUNE_S} s.`,
+    environment: await environment(db),
+    indexes: INDEXES,
+    background_jobs: BACKGROUND,
+    rep: REP,
+    jobs: JOBS,
+    workers: WORKERS,
+    seconds: round(secs, 2),
+    throughput: round(JOBS / secs, 0),
+    claim_ms: { p50: round(percentile(r.claimMs, 50)), p95: round(percentile(r.claimMs, 95)), p99: round(percentile(r.claimMs, 99)) },
+    wal_bytes_per_job: round(walBytes / JOBS, 0),
+    wal,
+    index_bytes_before: sizesBefore,
+    index_bytes_after: sizesAfter,
+    count_query_ms: counts,
+    prune: { deleted: pruned, seconds: round(pruneS, 2), jobs_per_s: pruned ? round(pruned / pruneS, 0) : null, finished: pruned === BACKGROUND },
+    duplicates: dup.duplicates,
+    db_cpu_cores: round(r.dbCpuMs / r.wallMs, 2),
+    top_statements: top,
+  });
+  console.log(
+    `indexes=${INDEXES} background=${BACKGROUND} rep=${REP}: ${round(JOBS / secs, 0)} jobs/s, claim p50 ` +
+      `${round(percentile(r.claimMs, 50))} ms, ${round(walBytes / JOBS, 0)} WAL B/job, metrics count p50 ` +
+      `${counts.metrics_group_by_queue_status.p50} ms, pruned ${pruned} in ${round(pruneS, 1)} s`,
   );
 }
-await enqueueMany(db, 'default', 'bench', JOBS, `'{"mode":"write"}'::jsonb`);
-await db.query('VACUUM ANALYZE jobs');
-await db.query('CHECKPOINT');
-const sizesBefore = await indexSizes();
-await resetStats(db);
-const lsn0 = await walLsn(db);
-const wdb = workerPool(WORKERS + 8);
-
-const r = await runPool(
-  wdb,
-  { concurrency: WORKERS, batchSize: 10, completeBuffer: 0, useNotify: true, pollIntervalMs: 1_000 },
-  async (s) => (s.outcomes.succeeded ?? 0) >= JOBS,
-  { pollMs: 25 },
-);
-await endAndWait(wdb, db);
-const walBytes = await walBytesSince(db, lsn0);
-const wal = await walStats(db);
-const { rows } = await db.query<{ secs: number }>(
-  `SELECT extract(epoch FROM max(finished_at) - $1::timestamptz)::float8 AS secs FROM jobs WHERE finished_at > now() - interval '1 day'`,
-  [r.dbStart],
-);
-const secs = rows[0]!.secs;
-const top = await topStatements(db);
-const dup = await duplicateExecutions(db);
-const sizesAfter = await indexSizes();
-
-const counts = {
-  metrics_group_by_queue_status: await queryMs('SELECT queue, status, count(*) AS n FROM jobs GROUP BY queue, status'),
-  queue_stats: await queryMs(
-    `SELECT status, count(*) AS n,
-            extract(epoch FROM now() - min(run_at) FILTER (WHERE status = 'queued' AND run_at <= now()))::float8
-     FROM jobs WHERE queue = $1 GROUP BY status`,
-    ['default'],
-  ),
-};
-
-// Prune the background jobs (the bench jobs finished just now and are kept).
-let pruned = 0;
-const p0 = performance.now();
-const deadline = p0 + PRUNE_S * 1000;
-const retention = { succeededMs: 24 * 3_600_000, deadMs: 0 };
-while (BACKGROUND > 0 && performance.now() < deadline) {
-  const n = await pruneOnce(db, retention, 1_000);
-  if (n === 0) break;
-  pruned += n;
-}
-const pruneS = (performance.now() - p0) / 1000;
-await restoreIndexes();
-
-await writeResult(`e6_indexes_${INDEXES}_${BACKGROUND}_r${REP}${resultSuffix}`, {
-  experiment: 'E6 partial vs full indexes',
-  method:
-    `${JOBS} bench(write) jobs, ${WORKERS} worker loops, claim batch 10, COMPLETE_BUFFER 0, run log on, with ` +
-    `${BACKGROUND} succeeded jobs (finished 2 days ago) already in the table. Index sizes after VACUUM ANALYZE and ` +
-    `after the run. Count queries: EXPLAIN ANALYZE execution time, ${COUNT_REPEATS} times each, after the run. ` +
-    `Prune: pruneOnce(batch 1000, retention 1 day) until done or ${PRUNE_S} s.`,
-  environment: await environment(db),
-  indexes: INDEXES,
-  background_jobs: BACKGROUND,
-  rep: REP,
-  jobs: JOBS,
-  workers: WORKERS,
-  seconds: round(secs, 2),
-  throughput: round(JOBS / secs, 0),
-  claim_ms: { p50: round(percentile(r.claimMs, 50)), p95: round(percentile(r.claimMs, 95)), p99: round(percentile(r.claimMs, 99)) },
-  wal_bytes_per_job: round(walBytes / JOBS, 0),
-  wal,
-  index_bytes_before: sizesBefore,
-  index_bytes_after: sizesAfter,
-  count_query_ms: counts,
-  prune: { deleted: pruned, seconds: round(pruneS, 2), jobs_per_s: pruned ? round(pruned / pruneS, 0) : null, finished: pruned === BACKGROUND },
-  duplicates: dup.duplicates,
-  db_cpu_cores: round(r.dbCpuMs / r.wallMs, 2),
-  top_statements: top,
-});
-console.log(
-  `indexes=${INDEXES} background=${BACKGROUND} rep=${REP}: ${round(JOBS / secs, 0)} jobs/s, claim p50 ` +
-    `${round(percentile(r.claimMs, 50))} ms, ${round(walBytes / JOBS, 0)} WAL B/job, metrics count p50 ` +
-    `${counts.metrics_group_by_queue_status.p50} ms, pruned ${pruned} in ${round(pruneS, 1)} s`,
-);
-await db.end();
