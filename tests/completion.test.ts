@@ -41,8 +41,26 @@ describe('test 10: batched completion', () => {
   // fails on a stall (no job completed for 10 s), not on a fixed run time.
   it('8 loops sharing one completer still run 2,000 jobs exactly once each', { timeout: 150_000 }, async () => {
     await enqueueMany(t.db, 'default', 'bench', 2_000, `'{"mode":"write"}'::jsonb`);
-    await t.startPool({ concurrency: 8, batchSize: 10, completeBuffer: 100 });
-    await waitForProgress(succeeded, 2_000, { stallMs: 10_000, timeoutMs: 120_000, what: 'succeeded jobs' });
+    let largestFlush = 0;
+    const db = new Proxy(t.db, {
+      get(target, prop) {
+        const v = Reflect.get(target, prop, target) as unknown;
+        if (prop !== 'query') return typeof v === 'function' ? v.bind(target) : v;
+        return (sql: string, params: unknown[]) => {
+          if (isBatchCompletion(sql)) largestFlush = Math.max(largestFlush, (params[0] as string[]).length);
+          return target.query(sql, params);
+        };
+      },
+    });
+    const pool = poolOn(db, { concurrency: 8, batchSize: 10, completeBuffer: 100, schedulerIntervalMs: 50 });
+    await pool.start();
+    try {
+      await waitForProgress(succeeded, 2_000, { stallMs: 10_000, timeoutMs: 120_000, what: 'succeeded jobs' });
+    } finally {
+      await pool.stop();
+    }
+    // Completions really were batched: without that this test would pass with batching off.
+    expect(largestFlush).toBeGreaterThan(1);
     expect(await t.count('SELECT count(*) AS n FROM job_runs')).toBe(2_000);
     expect(await t.count('SELECT count(*) AS n FROM reports')).toBe(2_000);
     expect(await t.count('SELECT count(*) AS n FROM jobs WHERE attempts <> 1')).toBe(0);
