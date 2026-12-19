@@ -44,3 +44,20 @@ S1, S2, R1 and R2 first made the test files hang: the waiting scheduler or
 pruner kept a connection blocked and later tests could not truncate the tables.
 The tests now fail within 2 s when a scheduler or pruner waits on a lock, and
 always end the transaction they hold.
+
+## Review fixes (tests written first, each failed before its fix)
+
+| # | defect | test that failed before the fix |
+| --- | --- | --- |
+| D1 | idempotent enqueue threw when the pruner deleted the conflicting job before the lookup | `tests/retention.test.ts`: a job pruned between the conflicting insert and the lookup is enqueued again |
+| D2 | a throwing settle callback left the rest of the batch unsettled | `tests/completion.test.ts`: a throwing settle callback does not stop the rest of the batch from settling |
+| D3 | one row whose write always fails blocked its whole batch | `tests/completion.test.ts`: a row whose write always fails does not hold back the rest of its batch |
+| D4 | a throwing `onJobDone` hook kept a finished job in the heartbeat set | `tests/completion.test.ts`: a throwing onJobDone hook does not leave a finished job in the heartbeat set |
+| D5 | a hung completion write kept the loops (and heartbeats) alive after shutdown, and the process did not exit | `tests/completion.test.ts`: the shutdown-timeout test and "a worker process whose completion write hangs still exits on SIGTERM" |
+| D6 | migration 002 deadlocked with a transaction that read `jobs` and then updated it | `tests/migrate.test.ts` |
+| D7 | cron gave up on expressions whose matches are up to 40 years apart | `tests/schedules.test.ts`: `0 0 29 2 */7` cases |
+
+The shutdown fix has three parts, each removed once afterwards: `drain()`
+ignoring `close()` (caught by the shutdown-timeout test), closing the completer
+only after the grace wait (caught by its time limit), and `main.ts` waiting for
+`db.end()` without a limit (caught by the SIGTERM test).
