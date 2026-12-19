@@ -101,14 +101,15 @@ for (const workers of order(WORKERS)) {
         backends_by_state: activity,
         wal,
         top_statements: await topStatements(db),
-        duplicates: dup.duplicates,
+        // Counted from job_runs, so only measured with the run log on.
+        duplicates: runLog ? dup.duplicates : null,
         statuses: Object.fromEntries(statusRows.rows.map((x) => [x.status, x.n])),
       };
       runs.push(run);
       console.log(
         `rep=${REP} workers=${workers} run_log=${runLog ? 'on' : 'off'} buffer=${buffer}: ${run.throughput} jobs/s, ` +
           `${run.commits_per_job} commits/job, ${run.wal_bytes_per_job} WAL B/job, ${run.wal_syncs_per_job} syncs/job, ` +
-          `dup ${dup.duplicates}, db cpu ${run.db_cpu_cores}, client cpu ${run.client_cpu_cores}`,
+          `dup ${runLog ? dup.duplicates : 'not measured'}, db cpu ${run.db_cpu_cores}, client cpu ${run.client_cpu_cores}`,
       );
     }
   }
