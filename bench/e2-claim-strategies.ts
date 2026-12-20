@@ -27,6 +27,9 @@ import {
 const JOBS = Number(process.env.E2_JOBS ?? 10_000);
 const WORKERS = Number(process.env.E2_WORKERS ?? 8);
 const REPEATS = Number(process.env.REPEATS ?? 3);
+// COMPLETE_BUFFER for the worker pool; 0 = the published E2 setting. Use RESULT_TAG to
+// keep its results apart from the published file.
+const COMPLETE_BUFFER = Number(process.env.E2_COMPLETE_BUFFER ?? 0);
 const STRATEGIES = (process.env.E2_STRATEGIES?.split(',') ?? ['skip_locked', 'for_update', 'naive']) as (typeof CLAIM_STRATEGIES)[number][];
 
 const db = benchPool(20);
@@ -49,7 +52,7 @@ for (let rep = 1; rep <= REPEATS; rep++) {
     // counting successes in-process is not enough).
     const r = await runPool(
       db,
-      { concurrency: WORKERS, batchSize: 1, claimStrategy: strategy, useNotify: true },
+      { concurrency: WORKERS, batchSize: 1, claimStrategy: strategy, useNotify: true, completeBuffer: COMPLETE_BUFFER },
       async () => {
         const { rows } = await db.query<{ n: number }>(
           `SELECT count(*)::int AS n FROM jobs WHERE status IN ('queued', 'running')`,
@@ -77,6 +80,7 @@ for (let rep = 1; rep <= REPEATS; rep++) {
     const run = {
       strategy,
       rep,
+      complete_buffer: COMPLETE_BUFFER,
       jobs: JOBS,
       workers: WORKERS,
       seconds: round(secs, 2),
@@ -109,7 +113,7 @@ for (let rep = 1; rep <= REPEATS; rep++) {
 await writeResult(`e2_claim_strategies${resultSuffix}`, {
   experiment: 'E2 claim strategies',
   method:
-    `${JOBS} bench(write) jobs, ${WORKERS} worker loops in one process, batch 1, ${REPEATS} repetitions ` +
+    `${JOBS} bench(write) jobs, ${WORKERS} worker loops in one process, batch 1, COMPLETE_BUFFER ${COMPLETE_BUFFER}, ${REPEATS} repetitions ` +
     'interleaved by strategy. Lock waits: pg_stat_activity sampled every 50 ms.',
   environment: await environment(db),
   runs,

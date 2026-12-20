@@ -18,7 +18,7 @@ export function useDb() {
   const pools: WorkerPool[] = [];
 
   beforeEach(async () => {
-    await db.query('TRUNCATE jobs, job_runs, reports RESTART IDENTITY');
+    await db.query('TRUNCATE jobs, job_runs, reports, schedules RESTART IDENTITY');
     delete process.env.TASKRELAY_FAULTS;
   });
   afterEach(async () => {
@@ -45,6 +45,7 @@ export function useDb() {
           heartbeatMs: 1_000,
           pollIntervalMs: 100,
           reaperIntervalMs: 100,
+          schedulerIntervalMs: 50,
           shutdownTimeoutMs: 5_000,
           backoff: { baseMs: 50, capMs: 1_000 },
           ...cfg,
@@ -78,6 +79,47 @@ export async function waitFor<T>(
     if (v) return v;
     if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
     await new Promise((r) => setTimeout(r, intervalMs));
+  }
+}
+
+/**
+ * Wait until `count()` reaches `target`. Fails as soon as the count has not
+ * risen for `stallMs`, so a hang is reported quickly, while a slow but moving
+ * run (a busy machine, slow commits) gets up to `timeoutMs`.
+ */
+export async function waitForProgress(
+  count: () => Promise<number>,
+  target: number,
+  { stallMs = 10_000, timeoutMs = 120_000, intervalMs = 100, what = 'progress' } = {},
+): Promise<void> {
+  const start = Date.now();
+  let best = -1;
+  let lastRise = start;
+  for (;;) {
+    const n = await count();
+    if (n >= target) return;
+    const now = Date.now();
+    if (n > best) {
+      best = n;
+      lastRise = now;
+    } else if (now - lastRise > stallMs) {
+      throw new Error(`${what}: stuck at ${n}/${target} for ${stallMs} ms`);
+    }
+    if (now - start > timeoutMs) throw new Error(`${what}: only ${n}/${target} after ${timeoutMs} ms`);
+    await new Promise((r) => setTimeout(r, intervalMs));
+  }
+}
+
+/** `p`, or a failure if it has not settled within `ms` (it must not wait on a lock, say). */
+export async function within<T>(ms: number, p: Promise<T>): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`still waiting after ${ms} ms`)), ms);
+  });
+  try {
+    return await Promise.race([p, late]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 

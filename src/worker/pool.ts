@@ -3,7 +3,10 @@ import os from 'node:os';
 import type pg from 'pg';
 import type { WorkerConfig } from '../config.js';
 import type { Db } from '../db/pool.js';
+import { BatchCompleter } from '../queue/completer.js';
+import { pruneAll } from '../queue/pruner.js';
 import { reapExpired } from '../queue/reaper.js';
+import { runDueSchedules } from '../queue/schedules.js';
 import { notifyChannel } from '../queue/types.js';
 import type { HandlerRegistry } from './handlers/types.js';
 import { Wakeup, Worker, type WorkerHooks } from './worker.js';
@@ -12,7 +15,7 @@ export interface PoolOptions {
   idPrefix?: string;
   hooks?: WorkerHooks;
   crashMode?: 'exit' | 'stop';
-  /** Run the lease reaper in this pool (default true). */
+  /** Run the maintenance timers (lease reaper, scheduler, pruner) in this pool (default true). */
   reaper?: boolean;
 }
 
@@ -25,8 +28,10 @@ export interface PoolOptions {
 export class WorkerPool {
   readonly workers: Worker[] = [];
   readonly wakeup = new Wakeup();
+  private readonly completer?: BatchCompleter;
   private listener?: pg.PoolClient;
-  private reaperTimer?: NodeJS.Timeout;
+  private timers: NodeJS.Timeout[] = [];
+  private maintenance = new Set<Promise<void>>();
   private stopped = false;
   private stopping?: Promise<void>;
 
@@ -38,8 +43,11 @@ export class WorkerPool {
   ) {
     // Boot id: a restarted container keeps its hostname and PID 1, so add randomness.
     const prefix = opts.idPrefix ?? `${os.hostname()}-${process.pid}-${randomBytes(2).toString('hex')}`;
+    if (cfg.completeBuffer > 0) this.completer = new BatchCompleter(db, { maxPending: cfg.completeBuffer });
     for (let i = 0; i < cfg.concurrency; i++) {
-      this.workers.push(new Worker(db, `${prefix}-${i}`, cfg, handlers, this.wakeup, opts.hooks, opts.crashMode));
+      this.workers.push(
+        new Worker(db, `${prefix}-${i}`, cfg, handlers, this.wakeup, opts.hooks, opts.crashMode, this.completer),
+      );
     }
   }
 
@@ -47,10 +55,30 @@ export class WorkerPool {
     if (this.cfg.useNotify) await this.listen();
     for (const w of this.workers) w.start();
     if (this.opts.reaper !== false) {
-      this.reaperTimer = setInterval(() => {
-        reapExpired(this.db).catch((e) => console.error('[reaper]', (e as Error).message));
-      }, this.cfg.reaperIntervalMs);
+      const { reaperIntervalMs, schedulerIntervalMs, pruneIntervalMs, retention } = this.cfg;
+      this.every(reaperIntervalMs, 'reaper', () => reapExpired(this.db));
+      this.every(schedulerIntervalMs, 'scheduler', () => runDueSchedules(this.db));
+      this.every(pruneIntervalMs, 'pruner', () => pruneAll(this.db, retention, undefined, () => this.stopped));
     }
+  }
+
+  /** Run `task` every `ms`, never overlapping itself. Safe in every process: each task locks the rows it touches. */
+  private every(ms: number, name: string, task: () => Promise<unknown>): void {
+    if (ms <= 0) return;
+    let running = false;
+    const tick = () => {
+      if (running) return;
+      running = true;
+      const run: Promise<void> = task()
+        .then(() => undefined)
+        .catch((e) => console.error(`[${name}]`, (e as Error).message))
+        .finally(() => {
+          running = false;
+          this.maintenance.delete(run);
+        });
+      this.maintenance.add(run);
+    };
+    this.timers.push(setInterval(tick, ms));
   }
 
   /**
@@ -65,10 +93,10 @@ export class WorkerPool {
 
   private async doStop(): Promise<void> {
     this.stopped = true;
-    clearInterval(this.reaperTimer);
+    for (const timer of this.timers) clearInterval(timer);
     for (const w of this.workers) w.stop();
     this.wakeup.wake();
-    const all = Promise.all(this.workers.map((w) => w.done()));
+    const all = Promise.all([...this.workers.map((w) => w.done()), ...this.maintenance]);
     let timer: NodeJS.Timeout | undefined;
     const timedOut = await Promise.race([
       all.then(() => false),
@@ -77,10 +105,14 @@ export class WorkerPool {
     clearTimeout(timer);
     if (timedOut) {
       console.warn('[pool] shutdown timeout: releasing in-flight jobs');
+      // Stop waiting for completion writes that may never return, so the loops end
+      // and stop heartbeating: finished-but-unwritten jobs are then left to their leases.
+      this.completer?.close();
       await Promise.all(this.workers.map((w) => w.releaseHeld()));
       // Handlers were aborted; give the loops a moment to observe it.
       await Promise.race([all, new Promise((r) => setTimeout(r, 2_000))]);
     }
+    this.completer?.close();
     if (this.listener) {
       this.listener.release(true);
       this.listener = undefined;

@@ -11,8 +11,8 @@ import { WorkerPool } from './worker/pool.js';
 async function main(role: string | undefined): Promise<void> {
   const env = loadEnv();
   const cfg = workerConfigFromEnv();
-  // Worker loops + LISTEN connection + reaper + headroom.
-  const db = createPool(env.DATABASE_URL, Math.max(env.PG_POOL_MAX, cfg.concurrency + 3));
+  // Worker loops + LISTEN connection + reaper, scheduler, pruner, completer + headroom.
+  const db = createPool(env.DATABASE_URL, Math.max(env.PG_POOL_MAX, cfg.concurrency + 6));
 
   switch (role) {
     case 'migrate': {
@@ -60,7 +60,8 @@ async function main(role: string | undefined): Promise<void> {
         .listen(env.METRICS_PORT);
       pool.installSignalHandlers(async () => {
         metricsServer.close();
-        await db.end();
+        // A connection stuck in a write (e.g. waiting on a row lock) would keep end() waiting forever.
+        await Promise.race([db.end(), new Promise((r) => setTimeout(r, 2_000))]);
       });
       await pool.start();
       console.log(

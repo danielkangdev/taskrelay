@@ -1,0 +1,225 @@
+{
+  "experiment": "E2 claim strategies",
+  "method": "10000 bench(write) jobs, 8 worker loops in one process, batch 1, COMPLETE_BUFFER 100, 1 repetitions interleaved by strategy. Lock waits: pg_stat_activity sampled every 50 ms.",
+  "environment": {
+    "timestamp": "2026-12-20T03:16:55.494Z",
+    "client": {
+      "in_docker": true,
+      "node": "v22.24.0",
+      "platform": "linux 6.18.58.1-microsoft-standard-WSL2",
+      "cpu_model": "13th Gen Intel(R) Core(TM) i7-1365U",
+      "cpu_cores": 12,
+      "mem_gb": 7.6
+    },
+    "postgres": {
+      "version": "16.16 (Debian 16.16-1.pgdg13+1)",
+      "in_docker": true,
+      "container_cpu_limit": "1200000 100000",
+      "settings": {
+        "fsync": "on",
+        "max_connections": "200",
+        "max_wal_size": "1024 MB",
+        "shared_buffers": "16384 8kB",
+        "synchronous_commit": "on",
+        "wal_level": "replica",
+        "work_mem": "4096 kB"
+      }
+    },
+    "bench_synchronous_commit": "on",
+    "host_note": "Windows 11 host, Docker Desktop (WSL2 VM); client and PostgreSQL share the VM."
+  },
+  "runs": [
+    {
+      "strategy": "skip_locked",
+      "rep": 1,
+      "complete_buffer": 100,
+      "jobs": 10000,
+      "workers": 8,
+      "seconds": 8.51,
+      "throughput": 1175,
+      "executions": 10000,
+      "duplicate_executions": 0,
+      "jobs_executed_more_than_once": 0,
+      "stale_completions": 0,
+      "claim_ms": {
+        "p50": 2.75,
+        "p95": 3.61,
+        "p99": 4.19
+      },
+      "empty_claims": 8,
+      "avg_backends_waiting_on_lock": 0,
+      "lock_wait_share_of_workers": 0,
+      "backends_by_state": {
+        "LWLock:WALWrite": 4.82,
+        "idle": 3.37,
+        "CPU": 1.3,
+        "IO:WALSync": 0.89,
+        "IO:WALWrite": 0.05,
+        "Client:ClientRead": 0.05,
+        "LWLock:BufferContent": 0.01,
+        "Timeout:SpinDelay": 0.01,
+        "LWLock:XactSLRU": 0.01
+      },
+      "db_cpu_cores": 2.02,
+      "top_statements": [
+        {
+          "query": "WITH next AS ( SELECT id FROM jobs WHERE queue = $1 AND status = $5 AND run_at <= now(",
+          "calls": 10008,
+          "total_ms": 1781,
+          "mean_ms": 0.178,
+          "io_ms": 2
+        },
+        {
+          "query": "WITH held AS ( SELECT j.id FROM unnest($1::uuid[], $2::uuid[]) AS h(id, token) JOIN jo",
+          "calls": 3106,
+          "total_ms": 616,
+          "mean_ms": 0.198,
+          "io_ms": 6
+        },
+        {
+          "query": "INSERT INTO reports (job_id, report_key, payload) VALUES ($1, $2, $3) ON CONFLICT (",
+          "calls": 10000,
+          "total_ms": 506,
+          "mean_ms": 0.051,
+          "io_ms": 14
+        },
+        {
+          "query": "INSERT INTO job_runs (job_id, worker_id, attempt, lease_token) VALUES ($1, $2, $3, $4)",
+          "calls": 10000,
+          "total_ms": 316,
+          "mean_ms": 0.032,
+          "io_ms": 11
+        }
+      ]
+    },
+    {
+      "strategy": "for_update",
+      "rep": 1,
+      "complete_buffer": 100,
+      "jobs": 10000,
+      "workers": 8,
+      "seconds": 14.73,
+      "throughput": 679,
+      "executions": 10000,
+      "duplicate_executions": 0,
+      "jobs_executed_more_than_once": 0,
+      "stale_completions": 0,
+      "claim_ms": {
+        "p50": 3.23,
+        "p95": 28.9,
+        "p99": 107.42
+      },
+      "empty_claims": 8,
+      "avg_backends_waiting_on_lock": 4.86,
+      "lock_wait_share_of_workers": 0.607,
+      "backends_by_state": {
+        "idle": 4.49,
+        "Lock:transactionid": 4.27,
+        "LWLock:WALWrite": 1.45,
+        "IO:WALSync": 0.86,
+        "CPU": 0.8,
+        "Lock:tuple": 0.59,
+        "LWLock:LockManager": 0.06,
+        "Client:ClientRead": 0.03,
+        "IO:WALWrite": 0.03,
+        "LWLock:BufferContent": 0,
+        "IO:DataFileExtend": 0
+      },
+      "db_cpu_cores": 1.19,
+      "top_statements": [
+        {
+          "query": "WITH next AS ( SELECT id FROM jobs WHERE queue = $1 AND status = $5 AND run_at <= now(",
+          "calls": 10008,
+          "total_ms": 61733,
+          "mean_ms": 6.168,
+          "io_ms": 3
+        },
+        {
+          "query": "WITH held AS ( SELECT j.id FROM unnest($1::uuid[], $2::uuid[]) AS h(id, token) JOIN jo",
+          "calls": 369,
+          "total_ms": 13800,
+          "mean_ms": 37.397,
+          "io_ms": 2
+        },
+        {
+          "query": "INSERT INTO reports (job_id, report_key, payload) VALUES ($1, $2, $3) ON CONFLICT (",
+          "calls": 10000,
+          "total_ms": 448,
+          "mean_ms": 0.045,
+          "io_ms": 8
+        },
+        {
+          "query": "INSERT INTO job_runs (job_id, worker_id, attempt, lease_token) VALUES ($1, $2, $3, $4)",
+          "calls": 10000,
+          "total_ms": 269,
+          "mean_ms": 0.027,
+          "io_ms": 6
+        }
+      ]
+    },
+    {
+      "strategy": "naive",
+      "rep": 1,
+      "complete_buffer": 100,
+      "jobs": 10000,
+      "workers": 8,
+      "seconds": 38.68,
+      "throughput": 259,
+      "executions": 32551,
+      "duplicate_executions": 22551,
+      "jobs_executed_more_than_once": 9633,
+      "stale_completions": 22554,
+      "claim_ms": {
+        "p50": 5.45,
+        "p95": 10.07,
+        "p99": 12.68
+      },
+      "empty_claims": 8,
+      "avg_backends_waiting_on_lock": 1.55,
+      "lock_wait_share_of_workers": 0.194,
+      "backends_by_state": {
+        "idle": 8.01,
+        "LWLock:WALWrite": 2.97,
+        "CPU": 1.32,
+        "Lock:transactionid": 1.26,
+        "IO:WALSync": 0.88,
+        "Lock:tuple": 0.29,
+        "Client:ClientRead": 0.08,
+        "IO:WALWrite": 0.05,
+        "LWLock:LockManager": 0.02,
+        "idle in transaction": 0
+      },
+      "db_cpu_cores": 2.15,
+      "top_statements": [
+        {
+          "query": "UPDATE jobs j SET status = $4, attempts = j.attempts + $5, locked_by = $2, lease_",
+          "calls": 32551,
+          "total_ms": 67031,
+          "mean_ms": 2.059,
+          "io_ms": 5
+        },
+        {
+          "query": "INSERT INTO reports (job_id, report_key, payload) VALUES ($1, $2, $3) ON CONFLICT (",
+          "calls": 32551,
+          "total_ms": 2958,
+          "mean_ms": 0.091,
+          "io_ms": 14
+        },
+        {
+          "query": "WITH held AS ( SELECT j.id FROM unnest($1::uuid[], $2::uuid[]) AS h(id, token) JOIN jo",
+          "calls": 17739,
+          "total_ms": 1884,
+          "mean_ms": 0.106,
+          "io_ms": 3
+        },
+        {
+          "query": "SELECT id FROM jobs WHERE queue = $1 AND status = $3 AND run_at <= now() ORDER BY prio",
+          "calls": 32559,
+          "total_ms": 1834,
+          "mean_ms": 0.056,
+          "io_ms": 0
+        }
+      ]
+    }
+  ]
+}

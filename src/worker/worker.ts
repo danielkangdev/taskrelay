@@ -4,6 +4,7 @@ import { SimulatedCrash, fault, shouldFault } from '../faults.js';
 import { jobDuration, jobWait } from '../metrics.js';
 import { claim } from '../queue/claim.js';
 import { type FailOutcome, completeJob, failJob, heartbeat, releaseJob, staleHeartbeat } from '../queue/complete.js';
+import type { BatchCompleter } from '../queue/completer.js';
 import type { ClaimedJob } from '../queue/types.js';
 import type { HandlerRegistry } from './handlers/types.js';
 
@@ -61,13 +62,18 @@ interface Held {
   hung: boolean;
   /** Handler returned/threw; the completing UPDATE is in flight. */
   finishing: boolean;
+  /** Handler returned; the completion waits in the BatchCompleter. Still heartbeated. */
+  buffered: boolean;
 }
 
 /**
  * One worker loop: claim -> (heartbeat while held) -> execute -> complete/fail.
- * A worker holds at most `batchSize` jobs and runs them one after another.
+ * A worker claims at most `batchSize` jobs and runs them one after another. With
+ * a BatchCompleter it moves on to the next job while completions are written in
+ * the background; it keeps holding (and heartbeating) those jobs until then.
  */
 export class Worker {
+  /** Keyed by lease token: one worker can hold a lost and a new claim of the same job. */
   private held = new Map<string, Held>();
   private stopping = false;
   private crashed = false;
@@ -83,6 +89,8 @@ export class Worker {
     private readonly hooks: WorkerHooks = {},
     /** 'exit' kills the process at a crash point (production); 'stop' only stops this worker (tests). */
     private readonly crashMode: 'exit' | 'stop' = 'exit',
+    /** Shared by the pool's workers. Absent = write each completion before the next job. */
+    private readonly completer?: BatchCompleter,
   ) {}
 
   start(): void {
@@ -105,9 +113,11 @@ export class Worker {
   /** Shutdown timed out: hand every held job back and abort its handler. */
   async releaseHeld(): Promise<void> {
     for (const h of [...this.held.values()]) {
+      // Already done; requeueing it would only make it run twice.
+      if (h.buffered) continue;
       h.abort.abort(new Error('worker shutting down'));
       await releaseJob(this.db, h.job).catch((e) => console.error(`[${this.id}] release failed:`, e));
-      this.held.delete(h.job.id);
+      this.held.delete(h.job.lease_token);
     }
   }
 
@@ -137,28 +147,43 @@ export class Worker {
           await this.wakeup.wait(jitteredPollMs(this.cfg.pollIntervalMs), gen);
           continue;
         }
-        for (const job of jobs) this.held.set(job.id, { job, abort: new AbortController(), hung: false, finishing: false });
+        for (const job of jobs) {
+          this.held.set(job.lease_token, { job, abort: new AbortController(), hung: false, finishing: false, buffered: false });
+        }
         for (const job of jobs) {
           if (this.stopping) {
             await releaseJob(this.db, job).catch(() => undefined);
-            this.held.delete(job.id);
+            this.held.delete(job.lease_token);
             continue;
           }
           await this.execute(job);
           if (this.crashed) return;
         }
       }
+      // Heartbeats continue until the buffered completions are written.
+      await this.completer?.drain();
     } finally {
       clearInterval(hb);
     }
   }
 
   private async execute(job: ClaimedJob): Promise<void> {
-    const h = this.held.get(job.id)!;
+    const h = this.held.get(job.lease_token)!;
     const labels = { queue: job.queue, type: job.type };
     if (job.started_at) jobWait.observe(labels, Math.max(0, +job.started_at - +job.run_at) / 1000);
     const t0 = performance.now();
     let outcome: JobOutcome = 'succeeded';
+    const settle = (result: JobOutcome, ms: number) => {
+      try {
+        jobDuration.observe({ ...labels, outcome: result }, ms / 1000);
+        this.hooks.onJobDone?.(job, result, ms);
+      } catch (err) {
+        // A failing hook must neither stop the loop nor keep the job in the heartbeat set.
+        console.error(`[${this.id}] onJobDone hook threw for job ${job.id}:`, (err as Error).message);
+      } finally {
+        if (!this.crashed) this.held.delete(job.lease_token);
+      }
+    };
     try {
       if (shouldFault('hang_without_heartbeat', job.attempts)) {
         h.hung = true;
@@ -183,6 +208,13 @@ export class Worker {
         fault: (point) => fault(point, job.attempts),
       });
       fault('crash_before_complete', job.attempts);
+      if (this.completer) {
+        h.buffered = true;
+        const ms = performance.now() - t0;
+        // Reported as done only when the write is durable, not when it is queued.
+        await this.completer.add(job, (result) => settle(result, ms));
+        return;
+      }
       h.finishing = true;
       outcome = (await completeJob(this.db, job)) ? 'succeeded' : 'stale';
     } catch (err) {
@@ -200,10 +232,7 @@ export class Worker {
         outcome = 'stale';
       }
     } finally {
-      const ms = performance.now() - t0;
-      jobDuration.observe({ ...labels, outcome }, ms / 1000);
-      this.hooks.onJobDone?.(job, outcome, ms);
-      if (!this.crashed) this.held.delete(job.id);
+      if (!h.buffered) settle(outcome, performance.now() - t0);
     }
   }
 
@@ -229,7 +258,7 @@ export class Worker {
       for (const h of live) {
         // A job that started finishing while the heartbeat was in flight is no
         // longer `running`; that is not a lost lease.
-        if (owned.has(h.job.id) || h.finishing || !this.held.has(h.job.id)) continue;
+        if (owned.has(h.job.lease_token) || h.finishing || h.buffered || !this.held.has(h.job.lease_token)) continue;
         staleHeartbeat(h.job);
         h.abort.abort(new Error('lease lost'));
       }

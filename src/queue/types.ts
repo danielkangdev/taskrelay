@@ -18,6 +18,9 @@ export interface Job {
   created_at: Date;
   started_at: Date | null;
   finished_at: Date | null;
+  /** For periodic jobs: the schedule and the tick this job was enqueued for. */
+  schedule_name: string | null;
+  scheduled_for: Date | null;
 }
 
 /** A job as held by a worker: it is running and we know the lease token we hold. */

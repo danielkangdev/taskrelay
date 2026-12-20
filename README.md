@@ -68,7 +68,7 @@ stateDiagram-v2
 
 ## Results
 
-All numbers below were produced by the scripts in `bench/`. This section is generated from `bench/results/*.json` by `npm run bench:report`. Every results file records its environment: CPU, memory, PostgreSQL version and settings, and whether it ran in Docker.
+All numbers below were produced by the scripts in `bench/`. The E1-E4 tables are generated from `bench/results/*.json` by `npm run bench:report`. Every results file records its environment: CPU, memory, PostgreSQL version and settings, and whether it ran in Docker.
 
 <!-- results:start -->
 
@@ -169,6 +169,41 @@ _Source: `bench/results/e4_chaos_2026-11-17.json`. 10000 report jobs (simulate_m
 - `reports` has exactly one row per succeeded job. Note that "0 duplicate report rows" is guaranteed by the `UNIQUE (report_key)` constraint, so the meaningful checks are that rows equal succeeded jobs and that no succeeded job is missing its report.
 - Only **1** re-execution actually collided with an earlier attempt's report. The simulated work sits *before* the write, so few kills landed in the narrow write→complete window. That window is covered deterministically by test 4, where fault injection crashes exactly there.
 
+### E5 and E6 — batched completion and partial indexes
+
+Measured on 19 December 2026 on the same laptop (files are dated in UTC). Medians over repetitions, with the range of single runs in brackets. These tables are not produced by `bench:report`.
+
+**E5: batched completion.** 10,000 jobs per run, claim batch 10, 5 repetitions with the order reversed on every other one. "Gain" is the range of the paired ratios within a repetition.
+
+| workers | run log | jobs/s, `COMPLETE_BUFFER=0` | jobs/s, `COMPLETE_BUFFER=100` | gain | commits per job |
+| --- | --- | --- | --- | --- | --- |
+| 1 | on | 383 [286–431] | 422 [388–515] | 1.01–1.36× | 3.13 → 3.13 |
+| 8 | on | 1,390 [1,350–1,442] | **1,858** [1,769–1,978] | 1.28–1.40× | 3.11 → 2.31 |
+| 32 | on | 2,773 [2,369–2,824] | **3,982** [3,717–4,231] | 1.40–1.57× | 3.12 → 2.16 |
+| 1 | off | 534 [415–643] | 660 [587–788] | 1.23–1.41× | 2.13 → 2.12 |
+| 8 | off | 1,861 [1,683–2,081] | **3,339** [2,772–3,502] | 1.63–1.79× | 2.11 → 1.21 |
+| 32 | off | 3,778 [3,558–4,494] | **6,764** [6,486–8,761] | 1.69–1.96× | 2.12 → 1.14 |
+
+Batching removes almost one commit per job, so it pays off once several workers finish jobs during the same flush. One worker has nothing to share a commit with; its smaller gain comes from not waiting for the write. Claiming one job at a time (E2, 8 workers, 3 repetitions) showed little difference with `skip_locked`: 964 jobs/s without batching, 1,068 with it, and the ranges overlap.
+
+**What it costs (E4 with batching).** With 240,000 very short jobs and 4 loops per worker container, 43 kills caused 126 re-runs with batching and 41 kills caused 65 without it. No job was lost or stuck and no report row was duplicated. With the original 100 ms jobs both settings gave 34 re-runs from 38 kills. One run per setting, so read the re-run counts as examples.
+
+**E6: partial indexes.** 20,000 jobs, 8 workers, with 1,000,000 finished jobs already in the table, 3 repetitions.
+
+| | full indexes (001) | partial indexes (002) |
+| --- | --- | --- |
+| claim, lease and cleanup indexes after the run | 134 MB | 42 MB, of which 41 MB is the cleanup index |
+| WAL per job | 3,680 bytes | 3,368 bytes |
+| deleting finished jobs | 4,026 jobs/s [3,022–4,729], stopped after 60 s | **91,937 jobs/s** [84,896–101,056], all of them in 10–12 s |
+| jobs/s | 1,059 [839–1,120] | 1,142 [908–1,262] |
+| status counts for `/metrics`, p50 | 122 ms [119–138] | 127 ms [115–130] |
+
+The clear win is cleanup, about 20 times faster, because the pruner finds its rows through an index instead of scanning. Job throughput did not change measurably: the ranges overlap here, and with an empty table they are wider than any difference.
+
+**Batching off, compared with the version before these features** (batch 10, 10,000 jobs): 383, 1,158 and 2,646 jobs/s before and 367, 1,390 and 2,812 after, with 1, 8 and 32 workers. Single runs varied by up to a factor of two, so this shows no slowdown but could not detect a small one. One of the five runs of the new version is missing: the benchmark's activity sampler was closed in the middle of a query and crashed. That is fixed.
+
+_Sources: `bench/results/e5_completion_r*`, `e6_indexes_*`, `e4_chaos_buffer*`, `e2_claim_strategies_buffer*` and `e1_throughput_regress_*`, all `_2026-12-20.json`._
+
 ## Quick start
 
 Requirements: Docker (with compose v2) and Node.js ≥ 22.12.
@@ -205,9 +240,20 @@ npm run db:up && npm test        # or: npm run lint && npm run typecheck && npm 
 | `GET /dead-letter?queue=&limit=` | dead jobs with `last_error` and `attempts` |
 | `POST /jobs/:id/retry` | dead → queued with a fresh attempt budget (`409` if not dead) |
 | `GET /metrics` | Prometheus. API: queue depth per status (`status="dead"` = DLQ size). Each worker process also serves `:9100/metrics`: wait and execution time histograms, outcomes (succeeded / retried / dead), `stale_completion`, expired leases |
+| `GET /schedules` | all periodic schedules with `next_run_at` and `last_enqueued_at` |
+| `PUT /schedules/:name` | create or replace `{cron, type, payload, queue?, priority?, max_attempts?, enabled?}`; cron is 5 fields, UTC |
+| `DELETE /schedules/:name` | `204`, or `404` if absent; jobs it already enqueued are kept |
 | `GET /health` | DB round-trip |
 
-Worker settings (env): `WORKER_CONCURRENCY`, `WORKER_BATCH_SIZE`, `LEASE_MS` (default 30 s), `HEARTBEAT_MS` (default lease/3), `POLL_INTERVAL_MS`, `REAPER_INTERVAL_MS`, `SHUTDOWN_TIMEOUT_MS`, `USE_NOTIFY`, `BACKOFF_BASE_MS`, `BACKOFF_CAP_MS`, `METRICS_PORT` (9100), `TASKRELAY_FAULTS`.
+Worker settings (env): `WORKER_CONCURRENCY`, `WORKER_BATCH_SIZE`, `LEASE_MS` (default 30 s), `HEARTBEAT_MS` (default lease/3), `POLL_INTERVAL_MS`, `REAPER_INTERVAL_MS`, `SHUTDOWN_TIMEOUT_MS`, `USE_NOTIFY`, `RUN_LOG`, `BACKOFF_BASE_MS`, `BACKOFF_CAP_MS`, `METRICS_PORT` (9100), `TASKRELAY_FAULTS`, and:
+
+| setting | default | meaning |
+| --- | --- | --- |
+| `COMPLETE_BUFFER` | `0` (off) | finished jobs per process whose "succeeded" write may still be pending; their writes are batched (see below) |
+| `SCHEDULER_INTERVAL_MS` | `1000` | how often the process looks for due schedules; `0` = no scheduler in this process |
+| `PRUNE_INTERVAL_MS` | `60000` | how often the process runs the pruner; `0` = no pruner in this process |
+| `RETAIN_SUCCEEDED_MS` | `0` (keep forever) | delete `succeeded` jobs (and their run log) this long after they finished |
+| `RETAIN_DEAD_MS` | `0` (keep forever) | the same for `dead` jobs |
 
 ## How it works
 
@@ -223,6 +269,12 @@ Worker settings (env): `WORKER_CONCURRENCY`, `WORKER_BATCH_SIZE`, `LEASE_MS` (de
 | wake-up | `pg_notify('jobs_<queue>')` in the enqueue statement; one `LISTEN` connection per process wakes idle loops; polling stays as fallback | test 9, E3 |
 | graceful shutdown | SIGTERM/SIGINT → stop claiming, finish in-flight jobs, release unstarted batched jobs; on timeout release leases | test 8 |
 | dead-letter queue | `GET /dead-letter`, `POST /jobs/:id/retry` | test 5 |
+| batched completion (`COMPLETE_BUFFER` > 0) | one completer per process writes finished jobs in one `UPDATE`, each row fenced by its own `lease_token`; loops go on to the next job meanwhile; buffered jobs keep their heartbeat; `add()` blocks when the buffer is full ([completer.ts](src/queue/completer.ts)) | test 10 |
+| periodic jobs | `schedules.next_run_at`; a scheduler locks a due row `FOR UPDATE SKIP LOCKED`, enqueues the job and advances `next_run_at` in one transaction; every worker process runs it, no leader ([schedules.ts](src/queue/schedules.ts)) | test 11 |
+| retention | batches of 1,000 per transaction: `SELECT … FOR UPDATE SKIP LOCKED` on old finished jobs, delete their run log and the jobs ([pruner.ts](src/queue/pruner.ts)); off unless configured | test 12 |
+| partial indexes | the claim, reaper and pruner indexes contain only `queued`, `running`, `succeeded` / `dead` rows respectively ([002](migrations/002_retention_and_schedules.sql)) | `partial indexes` tests |
+
+Each mechanism added in migration 002 and in the completer was checked by removing it and seeing the matching test fail; the list is in [docs/mutation-checks.md](docs/mutation-checks.md).
 
 Fault injection ([faults.ts](src/faults.ts)) is inert unless `TASKRELAY_FAULTS` is set, e.g. `crash_after_write@1` (crash on attempt 1 only), `handler_throws:0.2`, `crash_before_complete`, `hang_without_heartbeat`.
 
@@ -238,6 +290,14 @@ Fault injection ([faults.ts](src/faults.ts)) is inert unless `TASKRELAY_FAULTS` 
 
 **At-least-once plus idempotency.** The queue guarantees that every job runs to completion at least once, as long as some worker survives. It does not guarantee exactly once. A crash after the side effect but before the acknowledgement means the job runs again. E4 measures how often that happens under SIGKILL chaos. "Exactly-once effects" come from making each effect idempotent with a business key (`report_key`), not from the queue. That is cheaper and more honest than distributed transactions.
 
+**Batched completion, and what it costs.** Without batching, a worker loop waits for each finished job's own commit before it claims the next one; that commit is one of about four per job (E1). With `COMPLETE_BUFFER` > 0 the loop hands the finished job to the process's completer and claims the next one. The completer has at most one write in flight and no timer: jobs that finish during a flush form the next batch, so a quiet queue still completes each job at once and batches grow only when commits are slow. This is the flush pipelining of Aether (Johnson et al., VLDB 2010): threads go on with other work while one flush makes many commits durable, and a commit is reported only once it is durable, which here means `onJobDone` and the `succeeded` count only after the write. The price is the crash window. A job that finished but was not yet written is still `running` in the database, and if the process dies it runs again after its lease. Without batching that window is one job per loop; with it, at most `COMPLETE_BUFFER` plus one per loop, which is why `add()` blocks when the buffer is full (test 10 kills a process with a full buffer and counts the re-runs). Heartbeats and completion batches lock rows in id order, otherwise they deadlock. A flush that fails is retried; if it had in fact committed, the retry recognises the rows by their lease token and `succeeded`. A job whose flushes failed three times is written on its own, so one row that always fails cannot hold back the others. Graceful shutdown writes the buffer first; on shutdown timeout the completer stops waiting for its write, the loops end and stop heartbeating, and finished jobs are left to their lease rather than requeued. In E5 batching gave 1.3-1.6 times the throughput with 8 or 32 workers. The default is still `0`, because more jobs run again after a crash; turn it on when handlers are idempotent and throughput matters.
+
+**Periodic jobs without a leader.** One job per tick follows from two things in one transaction: the row lock on the schedule, and moving `next_run_at` forward in the same commit as the job insert. A second scheduler either skips the locked row or, after the first commits, finds `next_run_at` already in the future. A scheduler that dies before commit leaves the tick due (test 11 terminates its backend mid-transaction). Per-tick idempotency keys were considered and dropped: the lock already gives the guarantee, and the keys would have needed a dedup window. If no process ran for a while, the missed ticks become one job and the schedule continues from now; there is no burst of old jobs and no overlap policy (a slow job and the next tick can run at the same time). Re-sending an unchanged schedule on deploy keeps a tick that is already due.
+
+**Retention is opt-in.** Deleting a `succeeded` job also frees its idempotency key, so a client that retries an old request after the job was pruned creates a new job: retention is the dedup window. That is a decision for whoever runs the system, so nothing is deleted unless `RETAIN_SUCCEEDED_MS` or `RETAIN_DEAD_MS` is set. The pruner works in batches of 1,000 so no transaction holds back vacuum for long, and `SKIP LOCKED` lets every process run it and leaves alone a dead job that is being retried at that moment.
+
+**Partial indexes.** In 001 the claim and lease indexes held every job ever run, and every state change wrote to them. After 002 each index holds only the rows its query can return. Migration 002 locks `jobs` against reads as well as writes until it commits, including while the indexes build. It takes that lock first, because upgrading the index build's lock later in the same transaction deadlocks with any transaction that has read `jobs` and then writes it (`tests/migrate.test.ts`). On a large live table, create the new indexes by hand first with `CREATE INDEX CONCURRENTLY` under the same names and drop `jobs_claim_idx` and `jobs_lease_idx` with `DROP INDEX CONCURRENTLY`; the migration uses `IF [NOT] EXISTS` for all of them. A partial unique index on `idempotency_key` was rejected: workers still on the old code use `ON CONFLICT (queue, idempotency_key)`, which needs a matching non-partial unique index during a rolling deploy.
+
 **Smaller choices.** The poll interval is jittered ±50% so worker loops that start together don't poll in lockstep (E3). `attempts` counts claims, incremented at claim time, so a job that crashes its worker every time still reaches `dead` instead of looping forever. Expired leases are requeued without backoff, because a crash says nothing about the job. Handler failures back off with jitter so jobs that failed together don't retry together. `pg_notify` runs inside the enqueue statement, so listeners are only woken after commit. The wake-up generation counter in [worker.ts](src/worker/worker.ts) closes the race where a notification arrives between "queue was empty" and "start waiting".
 
 ## Reproducing the experiments
@@ -248,7 +308,18 @@ npm run bench:e4                # E4 chaos: needs the host's docker CLI to kill 
 npm run bench:report            # regenerate the tables above from bench/results/*.json
 ```
 
-Individual runs: `docker compose run --rm bench node dist/bench/e1-throughput.js` (env: `E1_JOBS`, `E1_WORKERS`, `E1_BATCH`, `REPEATS`, `SYNC_COMMIT=off`). Benchmarks run in a container on the compose network on purpose. Running them from the Windows host through Docker Desktop's port proxy cut throughput by more than half and ran out of ephemeral ports (`EADDRINUSE`).
+Individual runs: `docker compose run --rm bench node dist/bench/e1-throughput.js` (env: `E1_JOBS`, `E1_WORKERS`, `E1_BATCH`, `REPEATS`, `SYNC_COMMIT=off`).
+
+Experiments for batched completion and the partial indexes (each invocation is one repetition and writes its own file, so the published E1-E4 tables are not replaced):
+
+```bash
+docker compose run --rm -e E5_REP=1 bench node dist/bench/e5-completion.js       # COMPLETE_BUFFER 0 vs 100, 1/8/32 workers, run log on/off
+docker compose run --rm -e E6_INDEXES=new -e E6_BACKGROUND=1000000 -e E6_REP=1 bench node dist/bench/e6-indexes.js
+docker compose run --rm -e E2_COMPLETE_BUFFER=100 -e RESULT_TAG=_buffer100 -e REPEATS=1 bench node dist/bench/e2-claim-strategies.js
+E4_COMPLETE_BUFFER=100 E4_SIM_MS=0 E4_LOOPS=4 RESULT_TAG=_buffer100_fast npm run bench:e4
+```
+
+Benchmarks run in a container on the compose network on purpose. Running them from the Windows host through Docker Desktop's port proxy cut throughput by more than half and ran out of ephemeral ports (`EADDRINUSE`).
 
 ## Prior art
 
@@ -257,11 +328,22 @@ TaskRelay was written from scratch after reading two mature PostgreSQL job queue
 - [pg-boss](https://github.com/timgit/pg-boss) (MIT): job states, retry with exponential backoff and jitter, expiration handling, dead-letter queues.
 - [graphile-worker](https://github.com/graphile/worker) (MIT): the `SELECT … FOR UPDATE SKIP LOCKED` claim inside a CTE feeding an `UPDATE`, `LISTEN/NOTIFY` wake-ups with polling as fallback, graceful shutdown on signals.
 
+Papers and other systems consulted for the second round of features:
+
+- Jim Gray, "Queues Are Databases" (1995, [arXiv cs/0701158](https://arxiv.org/abs/cs/0701158)): a queue kept in a database needs read-past locks (here `SKIP LOCKED`), notification instead of polling, and short transactions. The pruner's small batches follow the last point.
+- R. Johnson et al., "Aether: A Scalable Approach to Logging" (VLDB 2010), sections 3.1 and 4.1-4.2: flush pipelining. The batched completer applies the same idea at the queue level.
+- [River](https://github.com/riverqueue/river) (Go): `JobCompleteTx` completes a job inside the caller's transaction; finished jobs are deleted after 24 hours by default (7 days for discarded ones). TaskRelay keeps them unless told otherwise, because deletion ends idempotency-key dedup.
+- [Solid Queue](https://github.com/rails/solid_queue) (Ruby): prevents duplicate recurring runs with a unique index on (task, run time), written in the same transaction as the job. TaskRelay uses the row lock and the advance of `next_run_at` instead, which needs no record per tick.
+
 ## Limitations and future work
 
-- **No cron / recurring jobs, no partitioning, no admin UI, one database.** Out of scope by design.
-- **Finished jobs stay in `jobs`.** A real deployment needs retention: archive or delete `succeeded` rows, or partition by status or time so the hot table stays small.
-- **Throughput is bounded by commit latency.** Each job does about 4 commits (claim, run log, report write, complete). Completing jobs in batches, or dropping the run-log insert, would cut that. So would `synchronous_commit=off` for the claim and heartbeat updates only, which is safe because a lost claim just expires.
+- **No partitioning, no admin UI, one database.** Out of scope by design.
+- **Periodic jobs are basic.** Five-field cron in UTC only (no time zones, so no daylight-saving gaps either), one job for any number of missed ticks, no overlap policy, minute resolution, accurate to about `SCHEDULER_INTERVAL_MS`.
+- **Finished jobs stay in `jobs` unless retention is configured,** and deleting them ends idempotency-key dedup for them. Per-status counts (`/metrics`, `/queues/:q/stats`) lost the full status index in 002 and scan the table (a parallel sequential scan): about 130 ms with a million finished jobs, no slower than before 002 (E6). `GET /dead-letter` reads all dead jobs and sorts them, because `jobs_dead_idx (finished_at)` does not match `ORDER BY finished_at DESC NULLS LAST, id`.
+- **Throughput is bounded by commit latency.** Without batching each job does about 3 commits plus a share of the claim (run log, report write, complete). `COMPLETE_BUFFER` takes the completion out of the loop and shares its commit between jobs, `RUN_LOG=0` drops the run-log insert; together they gave 6,764 jobs/s with 32 workers (E5). `synchronous_commit=off` for the claim and heartbeat updates only would cut more, and is safe because a lost claim just expires.
+- **Every enqueue sends a `NOTIFY`.** A transaction that has sent one takes a database-wide lock while it commits, so many concurrent enqueuers serialise on commit ([recall.ai](https://www.recall.ai/blog/postgres-listen-notify-does-not-scale), [DBOS](https://www.dbos.dev/blog/postgres-listen-notify-scalability); the two disagree on whether a later core patch removes it). Claims, heartbeats and completions do not notify. Not measured here.
+- **Heartbeats are never HOT updates.** PostgreSQL can skip index maintenance only when no indexed column changes ([docs](https://www.postgresql.org/docs/16/storage-hot.html)); `lease_expires_at` is indexed for the reaper, so each heartbeat writes a new index entry. A longer lease means fewer heartbeats.
+- **Batching widens the crash window** from one job per loop to `COMPLETE_BUFFER` plus one per loop; those jobs run again. With batching on, the `onJobDone` hook and the duration histogram exclude the completion write, so execution times are not comparable with E1.
 - **Exactly-once is not offered.** It would need the side effect and the acknowledgement in one transaction, which only works when the side effect is in the same database, or a transactional outbox on the consumer side. Both cost throughput and generality.
 - **Fencing covers the job row, not external systems.** A zombie worker can still call an external API. Handlers should honour `ctx.signal`, which is aborted when the lease is lost, and use idempotency keys downstream.
 - **Clock.** Leases use the database clock (`now()`), never worker clocks, so worker clock skew is irrelevant. The heartbeat interval must still stay well below the lease.

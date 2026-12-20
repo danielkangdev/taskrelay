@@ -14,11 +14,20 @@ import { createPool } from '../src/db/pool.js';
 import { seedOrders } from '../src/db/seed.js';
 import { environment, resetJobs, round, writeResult } from './lib.js';
 
-const JOBS_TENANTS = 1_000;
-const JOBS_PERIODS = Number(process.env.E4_PERIODS ?? 10); // 1,000 x 10 = 10,000 jobs
+// Tenants above the seeded 1,000 have no orders; their reports are zeros, which is
+// fine for a chaos run. More tenants make the fast variant (E4_SIM_MS=0) long
+// enough for many kills.
+const JOBS_TENANTS = Number(process.env.E4_TENANTS ?? 1_000);
+const JOBS_PERIODS = Math.min(12, Number(process.env.E4_PERIODS ?? 10)); // 1,000 x 10 = 10,000 jobs; months 01-12
 const WORKERS = Number(process.env.E4_WORKERS ?? 8);
 const SIM_MS = Number(process.env.E4_SIM_MS ?? 100);
 const LEASE_MS = Number(process.env.E4_LEASE_MS ?? 5_000);
+// Batched completion in the workers (0 = off, the published E4 setting). With
+// 100 ms jobs a buffer rarely fills, so use E4_SIM_MS=0 and several loops per
+// container (E4_LOOPS) to test it with a full buffer at the moment of a kill.
+const COMPLETE_BUFFER = Number(process.env.E4_COMPLETE_BUFFER ?? 0);
+const LOOPS = Number(process.env.E4_LOOPS ?? 1);
+const RESULT_TAG = process.env.RESULT_TAG ?? '';
 const KILL_MIN_MS = 2_000;
 const KILL_MAX_MS = 4_000;
 const TIMEOUT_MS = 30 * 60_000;
@@ -29,7 +38,8 @@ const db = createPool(process.env.DATABASE_URL ?? 'postgres://taskrelay:taskrela
 
 const composeEnv = {
   ...process.env,
-  WORKER_CONCURRENCY: '1',
+  WORKER_CONCURRENCY: String(LOOPS),
+  COMPLETE_BUFFER: String(COMPLETE_BUFFER),
   LEASE_MS: String(LEASE_MS),
   REAPER_INTERVAL_MS: '1000',
   TASKRELAY_FAULTS: '',
@@ -120,13 +130,22 @@ const attempts = (
 const result = {
   experiment: 'E4 chaos (SIGKILL workers)',
   method:
-    `${total} report jobs (simulate_ms=${SIM_MS}), ${WORKERS} worker containers x 1 loop, lease ${LEASE_MS} ms, ` +
+    `${total} report jobs (simulate_ms=${SIM_MS}), ${WORKERS} worker containers x ${LOOPS} loop(s), ` +
+    `COMPLETE_BUFFER ${COMPLETE_BUFFER}, lease ${LEASE_MS} ms, ` +
     `reaper every 1 s. Every ${KILL_MIN_MS / 1000}-${KILL_MAX_MS / 1000} s a random running worker container is ` +
     'killed with `docker kill --signal KILL` and restarted 1 s later.',
   environment: { ...(await environment(db)), client: { note: 'orchestrator on Windows host; workers in containers' } },
+  complete_buffer: COMPLETE_BUFFER,
+  loops_per_worker: LOOPS,
+  // Re-executions a kill may cause: jobs held by the loops plus the unwritten buffer.
+  max_reruns_per_kill: (COMPLETE_BUFFER > 0 ? COMPLETE_BUFFER : 0) + LOOPS,
   wall_seconds: round(wallS, 1),
   kills: kills.length,
   kills_holding_a_job: kills.filter((k) => k.jobs_in_flight > 0).length,
+  // Rows still `running` under the victim just before each kill: finished-but-unwritten
+  // jobs are among them. Duplicate executions should not exceed this sum by much
+  // (a job can be claimed between the count and the kill).
+  jobs_in_flight_at_kills: kills.reduce((s, k) => s + k.jobs_in_flight, 0),
   jobs: { total, ...statuses, stuck_running: statuses.running ?? 0 },
   executions: { total: runs.runs, distinct_jobs: runs.distinct_jobs, duplicates: runs.runs - runs.distinct_jobs, jobs_run_more_than_once: runs.multi },
   reports: { ...reports, succeeded_jobs: statuses.succeeded ?? 0 },
@@ -135,5 +154,5 @@ const result = {
   kill_log: kills,
 };
 console.log(JSON.stringify({ ...result, kill_log: undefined, environment: undefined }, null, 2));
-await writeResult('e4_chaos', result);
+await writeResult(`e4_chaos${RESULT_TAG}`, result);
 await db.end();

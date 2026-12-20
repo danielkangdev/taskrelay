@@ -19,10 +19,17 @@ const EnvSchema = z.object({
   QUEUE: z.string().default('default'),
   WORKER_CONCURRENCY: int(4),
   WORKER_BATCH_SIZE: int(1),
+  COMPLETE_BUFFER: int(0), // 0 = write each completion before taking the next job
   LEASE_MS: int(30_000),
   HEARTBEAT_MS: int(0), // 0 = LEASE_MS / 3
   POLL_INTERVAL_MS: int(1_000),
   REAPER_INTERVAL_MS: int(5_000),
+  SCHEDULER_INTERVAL_MS: int(1_000), // 0 = this process runs no scheduler
+  PRUNE_INTERVAL_MS: int(60_000), // 0 = this process runs no pruner
+  // Retention is opt-in. Deleting a succeeded job also ends idempotency-key
+  // dedup for it, so nothing is deleted unless these are set. 0 = keep forever.
+  RETAIN_SUCCEEDED_MS: int(0),
+  RETAIN_DEAD_MS: int(0),
   SHUTDOWN_TIMEOUT_MS: int(30_000),
   USE_NOTIFY: bool(true),
   RUN_LOG: bool(true),
@@ -35,10 +42,15 @@ export interface WorkerConfig {
   queue: string;
   concurrency: number;
   batchSize: number;
+  /** Finished jobs per process that may wait for a batched completion write; 0 = no batching. */
+  completeBuffer: number;
   leaseMs: number;
   heartbeatMs: number;
   pollIntervalMs: number;
   reaperIntervalMs: number;
+  schedulerIntervalMs: number;
+  pruneIntervalMs: number;
+  retention: { succeededMs: number; deadMs: number };
   shutdownTimeoutMs: number;
   useNotify: boolean;
   runLog: boolean;
@@ -56,10 +68,14 @@ export function workerConfigFromEnv(env: NodeJS.ProcessEnv = process.env): Worke
     queue: e.QUEUE,
     concurrency: Math.max(1, e.WORKER_CONCURRENCY),
     batchSize: Math.max(1, e.WORKER_BATCH_SIZE),
+    completeBuffer: e.COMPLETE_BUFFER,
     leaseMs: e.LEASE_MS,
     heartbeatMs: e.HEARTBEAT_MS || Math.floor(e.LEASE_MS / 3),
     pollIntervalMs: e.POLL_INTERVAL_MS,
     reaperIntervalMs: e.REAPER_INTERVAL_MS,
+    schedulerIntervalMs: e.SCHEDULER_INTERVAL_MS,
+    pruneIntervalMs: e.PRUNE_INTERVAL_MS,
+    retention: { succeededMs: e.RETAIN_SUCCEEDED_MS, deadMs: e.RETAIN_DEAD_MS },
     shutdownTimeoutMs: e.SHUTDOWN_TIMEOUT_MS,
     useNotify: e.USE_NOTIFY,
     runLog: e.RUN_LOG,
