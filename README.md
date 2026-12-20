@@ -1,6 +1,6 @@
 # TaskRelay
 
-**A background job queue on PostgreSQL. Kill a worker in the middle of a job and another one finishes it, once.**
+**A background job queue on PostgreSQL. Kill a worker in the middle of a job and another one picks it up.**
 
 [![CI](https://github.com/danielkangdev/taskrelay/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/danielkangdev/taskrelay/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -19,10 +19,10 @@ Kill and freeze workers yourself in a small model of the rules: [danielkangdev.g
 
 ## Four rules it keeps
 
-1. Two workers never hold the same job. They claim with `FOR UPDATE SKIP LOCKED`.
-2. A crashed worker's job comes back. Its lease runs out and a reaper puts the job back in the queue.
+1. A job has one owner at a time. Workers claim with `FOR UPDATE SKIP LOCKED`.
+2. A crashed worker's job comes back. Its lease runs out and a reaper puts the job back in the queue, or marks it dead when it has no attempts left.
 3. A worker that lost its lease cannot overwrite the new owner. Every claim gets a new token, and every write must carry the current one.
-4. Running a job twice does not write its result twice. Results have their own unique key.
+4. Jobs run at least once, so one may run twice. Its report is still written once, because reports have a unique key. Other side effects need the same care in the handler.
 
 To check that the tests notice mistakes, I broke scheduling, cleanup and batched completion on purpose, one change at a time. Every change was caught: [`docs/mutation-checks.md`](docs/mutation-checks.md).
 
