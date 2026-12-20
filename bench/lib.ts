@@ -161,11 +161,18 @@ export class ActivitySampler {
   private client = new pg.Client({ connectionString: DATABASE_URL });
   private timer?: NodeJS.Timeout;
   private samples = 0;
+  private pending: Promise<void> = Promise.resolve();
+  private busy = false;
   readonly tally = new Map<string, number>();
 
   async start(intervalMs = 100): Promise<void> {
     await this.client.connect();
-    this.timer = setInterval(() => void this.sample(), intervalMs);
+    this.timer = setInterval(() => {
+      if (this.busy) return; // a slow sample skips ticks instead of queueing queries
+      this.busy = true;
+      this.pending = this.sample().finally(() => (this.busy = false));
+      this.pending.catch(() => {}); // stop() reports it
+    }, intervalMs);
   }
 
   private async sample(): Promise<void> {
@@ -184,6 +191,7 @@ export class ActivitySampler {
   /** Average number of backends in each state per sample. */
   async stop(): Promise<Record<string, number>> {
     clearInterval(this.timer);
+    await this.pending; // closing the connection mid-query would reject the sample
     await this.client.end();
     const out: Record<string, number> = {};
     for (const [k, v] of [...this.tally.entries()].sort((a, b) => b[1] - a[1])) out[k] = round(v / Math.max(1, this.samples), 2);
