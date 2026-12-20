@@ -1,0 +1,80 @@
+{
+  "profile": "equal",
+  "at": "2026-12-20T09:30:21.643Z",
+  "jobs": 150,
+  "kills": 5,
+  "finished_s": {
+    "pg-boss": 64.08,
+    "TaskRelay": 64.08
+  },
+  "totals": [
+    {
+      "system": "pg-boss",
+      "jobs": 150,
+      "done": 150,
+      "failed": 0,
+      "runs": 155,
+      "reports": 150
+    },
+    {
+      "system": "TaskRelay",
+      "jobs": 150,
+      "done": 150,
+      "failed": 0,
+      "runs": 155,
+      "reports": 150
+    }
+  ],
+  "recoveries": [
+    {
+      "system": "TaskRelay",
+      "worker": "worker-2",
+      "seconds": 9.843052
+    },
+    {
+      "system": "pg-boss",
+      "worker": "worker-2",
+      "seconds": 10.139623
+    },
+    {
+      "system": "pg-boss",
+      "worker": "worker-4",
+      "seconds": 10.87026
+    },
+    {
+      "system": "TaskRelay",
+      "worker": "worker-4",
+      "seconds": 9.507142
+    },
+    {
+      "system": "pg-boss",
+      "worker": "worker-1",
+      "seconds": 10.627591
+    },
+    {
+      "system": "TaskRelay",
+      "worker": "worker-1",
+      "seconds": 10.037829
+    },
+    {
+      "system": "pg-boss",
+      "worker": "worker-3",
+      "seconds": 10.542479
+    },
+    {
+      "system": "TaskRelay",
+      "worker": "worker-3",
+      "seconds": 9.853219
+    },
+    {
+      "system": "pg-boss",
+      "worker": "worker-2",
+      "seconds": 10.255288
+    },
+    {
+      "system": "TaskRelay",
+      "worker": "worker-2",
+      "seconds": 9.627242
+    }
+  ]
+}

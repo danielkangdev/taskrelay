@@ -1,0 +1,1 @@
+{ "name": "taskrelay-compare", "private": true, "type": "module", "dependencies": { "pg": "8.23.1", "pg-boss": "12.43.0" } }

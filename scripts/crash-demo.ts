@@ -1,7 +1,7 @@
 /**
  * npm run demo:crash: SIGKILL a worker in the middle of a job and watch the job
  * come back. Runs in its own compose project (own containers and volume), which
- * is removed at the end. The README GIF is a recording of this script.
+ * is removed at the end.
  */
 import { execFileSync } from 'node:child_process';
 import { createPool } from '../src/db/pool.js';

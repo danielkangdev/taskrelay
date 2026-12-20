@@ -4,3 +4,4 @@ dist
 bench/results
 *.log
 .env
+compare
