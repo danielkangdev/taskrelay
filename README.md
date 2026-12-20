@@ -20,7 +20,7 @@ A worker borrows a job for a limited time, called a lease, and keeps renewing it
 
 [![Grafana dashboard recorded during the crash test: workers are killed one after another, their jobs are picked up again about 10 seconds later, and both systems finish all 150 jobs](docs/img/crash-test.gif)](docs/img/crash-test.mp4)
 
-*A real run recorded in Grafana, played 4 times faster. Red is a killed worker, yellow is a worker redoing a job that was lost. Left is TaskRelay, right is [pg-boss](https://github.com/timgit/pg-boss), an established PostgreSQL job queue, doing the same jobs with the same workers killed.*
+*A real run recorded in Grafana, sped up. Red is a killed worker, yellow is a worker redoing a job that was lost. Left is TaskRelay, right is [pg-boss](https://github.com/timgit/pg-boss), an established PostgreSQL job queue, doing the same jobs with the same workers killed.*
 
 ## Results
 

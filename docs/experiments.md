@@ -85,7 +85,7 @@ _Source: `bench/results/e4_chaos_2026-11-17.json`. 10000 report jobs (simulate_m
 - Adding workers helps because of **group commit**: concurrent commits share one flush. Fsyncs per job fall from 3.99 (1 worker) to 1.17 (8), 0.38 (32) and 0.31 (64). The dominant wait shifts to `LWLock:WALWrite`, which means "queued behind the flush in progress". That is why 16→32 workers nearly doubles throughput while per-job latency stays flat (p50 7.9 → 8.0 ms).
 - Batching the claim (batch 10) removes most of a commit per job: +67% at 1 worker (283 → 472).
 - Turning `synchronous_commit` off for the benchmark connections (a diagnostic, not a recommendation) gives 3.3–3.7× at 1 worker. The WAL wait states disappear from `pg_stat_activity`, which confirms the cause.
-- DB CPU never exceeds 5.9 of 12 cores, and `Lock:*` waits are ≈ 0 throughout. `pg_stat_statements` shows the claim statement averaging 0.45 ms of execution. The rest of each job's ~8 ms is waiting for commits.
+- DB CPU never exceeds 5.9 of 12 cores, and `Lock:*` waits are ≈ 0 throughout. At 16 workers (batch 1), `pg_stat_statements` shows the claim statement averaging 0.45 ms of execution. The rest of each job's ~8 ms there is waiting for commits.
 
 **The knee is at about 32 workers.** With batch 10, 32 → 64 workers adds 2% throughput (3,784 → 3,865) while p95 execution time goes from 10 to 25 ms. With batch 1 the same step adds 15%, again with latency doubling. At 64 workers a second limit appears. All loops live in one Node.js process, which is pinned at 1.0 core, and backends spend time in `Client:ClientRead`, meaning they wait on the client. Going further needs more worker *processes* (`docker compose up --scale worker=N`) and fewer commits per job, not more loops.
 
@@ -135,9 +135,9 @@ Batching removes almost one commit per job, so it pays off once several workers 
 | jobs/s | 1,059 [839–1,120] | 1,142 [908–1,262] |
 | status counts for `/metrics`, p50 | 122 ms [119–138] | 127 ms [115–130] |
 
-The clear win is cleanup, about 20 times faster, because the pruner finds its rows through an index instead of scanning. Job throughput did not change measurably: the ranges overlap here, and with an empty table they are wider than any difference.
+The clear win is cleanup, about 23 times faster, because the pruner finds its rows through an index instead of scanning. Job throughput did not change measurably: the ranges overlap here, and with an empty table they are wider than any difference.
 
-**Batching off, compared with the version before these features** (batch 10, 10,000 jobs): 383, 1,158 and 2,646 jobs/s before and 367, 1,390 and 2,812 after, with 1, 8 and 32 workers. Single runs varied by up to a factor of two, so this shows no slowdown but could not detect a small one. One of the five runs of the new version is missing: the benchmark's activity sampler was closed in the middle of a query and crashed. That is fixed.
+**Batching off, compared with the version before these features** (batch 10, 10,000 jobs): 383, 1,158 and 2,646 jobs/s before and 367, 1,390 and 2,812 after, with 1, 8 and 32 workers. Single runs varied by more than a factor of two, so this shows no slowdown but could not detect a small one. One of the five runs of the new version is missing: the benchmark's activity sampler was closed in the middle of a query and crashed. That is fixed.
 
 _Sources: `bench/results/e5_completion_r*`, `e6_indexes_*`, `e4_chaos_buffer*`, `e2_claim_strategies_buffer*` and `e1_throughput_regress_*`, all `_2026-12-20.json`._
 
