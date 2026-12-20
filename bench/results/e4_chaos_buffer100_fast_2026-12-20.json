@@ -1,0 +1,276 @@
+{
+  "experiment": "E4 chaos (SIGKILL workers)",
+  "method": "240000 report jobs (simulate_ms=0), 8 worker containers x 4 loop(s), COMPLETE_BUFFER 100, lease 5000 ms, reaper every 1 s. Every 2-4 s a random running worker container is killed with `docker kill --signal KILL` and restarted 1 s later.",
+  "environment": {
+    "timestamp": "2026-12-20T03:32:58.952Z",
+    "client": {
+      "note": "orchestrator on Windows host; workers in containers"
+    },
+    "postgres": {
+      "version": "16.16 (Debian 16.16-1.pgdg13+1)",
+      "in_docker": true,
+      "container_cpu_limit": "1200000 100000",
+      "settings": {
+        "fsync": "on",
+        "max_connections": "200",
+        "max_wal_size": "1024 MB",
+        "shared_buffers": "16384 8kB",
+        "synchronous_commit": "on",
+        "wal_level": "replica",
+        "work_mem": "4096 kB"
+      }
+    },
+    "bench_synchronous_commit": "on",
+    "host_note": "Windows 11 host, Docker Desktop (WSL2 VM); client and PostgreSQL share the VM."
+  },
+  "complete_buffer": 100,
+  "loops_per_worker": 4,
+  "max_reruns_per_kill": 104,
+  "wall_seconds": 193.5,
+  "kills": 43,
+  "kills_holding_a_job": 41,
+  "jobs_in_flight_at_kills": 195,
+  "jobs": {
+    "total": 240000,
+    "succeeded": 240000,
+    "stuck_running": 0
+  },
+  "executions": {
+    "total": 240126,
+    "distinct_jobs": 240000,
+    "duplicates": 126,
+    "jobs_run_more_than_once": 126
+  },
+  "reports": {
+    "rows": 240000,
+    "distinct_keys": 240000,
+    "dup_keys": 0,
+    "succeeded_jobs": 240000
+  },
+  "consistency": {
+    "succeeded_without_report": 0,
+    "reports_of_dead_jobs": 0,
+    "absorbed_writes": 76
+  },
+  "attempts_histogram": {
+    "1": 239809,
+    "2": 191
+  },
+  "kill_log": [
+    {
+      "at_s": 6,
+      "container": "81856c1ae4a3",
+      "jobs_in_flight": 6
+    },
+    {
+      "at_s": 10.8,
+      "container": "81856c1ae4a3",
+      "jobs_in_flight": 10
+    },
+    {
+      "at_s": 14.6,
+      "container": "00f3f1176ace",
+      "jobs_in_flight": 4
+    },
+    {
+      "at_s": 18.9,
+      "container": "f4e8b050792a",
+      "jobs_in_flight": 4
+    },
+    {
+      "at_s": 22.2,
+      "container": "b9031248f7a1",
+      "jobs_in_flight": 4
+    },
+    {
+      "at_s": 26.2,
+      "container": "a451aede9d2f",
+      "jobs_in_flight": 4
+    },
+    {
+      "at_s": 29.9,
+      "container": "982092c84a47",
+      "jobs_in_flight": 4
+    },
+    {
+      "at_s": 34.3,
+      "container": "a6ce1a770e2f",
+      "jobs_in_flight": 4
+    },
+    {
+      "at_s": 38.3,
+      "container": "a6ce1a770e2f",
+      "jobs_in_flight": 11
+    },
+    {
+      "at_s": 43,
+      "container": "26790c8219ba",
+      "jobs_in_flight": 4
+    },
+    {
+      "at_s": 47,
+      "container": "a6ce1a770e2f",
+      "jobs_in_flight": 4
+    },
+    {
+      "at_s": 52.5,
+      "container": "26790c8219ba",
+      "jobs_in_flight": 4
+    },
+    {
+      "at_s": 56.9,
+      "container": "f4e8b050792a",
+      "jobs_in_flight": 3
+    },
+    {
+      "at_s": 62.4,
+      "container": "00f3f1176ace",
+      "jobs_in_flight": 6
+    },
+    {
+      "at_s": 67.7,
+      "container": "a451aede9d2f",
+      "jobs_in_flight": 5
+    },
+    {
+      "at_s": 72.9,
+      "container": "982092c84a47",
+      "jobs_in_flight": 4
+    },
+    {
+      "at_s": 76.5,
+      "container": "26790c8219ba",
+      "jobs_in_flight": 6
+    },
+    {
+      "at_s": 81.7,
+      "container": "81856c1ae4a3",
+      "jobs_in_flight": 3
+    },
+    {
+      "at_s": 85.5,
+      "container": "f4e8b050792a",
+      "jobs_in_flight": 3
+    },
+    {
+      "at_s": 89.2,
+      "container": "a451aede9d2f",
+      "jobs_in_flight": 4
+    },
+    {
+      "at_s": 94.5,
+      "container": "a6ce1a770e2f",
+      "jobs_in_flight": 3
+    },
+    {
+      "at_s": 99,
+      "container": "982092c84a47",
+      "jobs_in_flight": 5
+    },
+    {
+      "at_s": 102.7,
+      "container": "00f3f1176ace",
+      "jobs_in_flight": 4
+    },
+    {
+      "at_s": 107.9,
+      "container": "a6ce1a770e2f",
+      "jobs_in_flight": 4
+    },
+    {
+      "at_s": 111.3,
+      "container": "b9031248f7a1",
+      "jobs_in_flight": 6
+    },
+    {
+      "at_s": 116.2,
+      "container": "81856c1ae4a3",
+      "jobs_in_flight": 4
+    },
+    {
+      "at_s": 120.2,
+      "container": "26790c8219ba",
+      "jobs_in_flight": 3
+    },
+    {
+      "at_s": 126.1,
+      "container": "982092c84a47",
+      "jobs_in_flight": 6
+    },
+    {
+      "at_s": 131.2,
+      "container": "00f3f1176ace",
+      "jobs_in_flight": 5
+    },
+    {
+      "at_s": 136,
+      "container": "81856c1ae4a3",
+      "jobs_in_flight": 3
+    },
+    {
+      "at_s": 140.9,
+      "container": "a451aede9d2f",
+      "jobs_in_flight": 4
+    },
+    {
+      "at_s": 145.4,
+      "container": "81856c1ae4a3",
+      "jobs_in_flight": 5
+    },
+    {
+      "at_s": 150.4,
+      "container": "b9031248f7a1",
+      "jobs_in_flight": 5
+    },
+    {
+      "at_s": 154.9,
+      "container": "a6ce1a770e2f",
+      "jobs_in_flight": 4
+    },
+    {
+      "at_s": 159.3,
+      "container": "26790c8219ba",
+      "jobs_in_flight": 4
+    },
+    {
+      "at_s": 163.1,
+      "container": "26790c8219ba",
+      "jobs_in_flight": 9
+    },
+    {
+      "at_s": 167.8,
+      "container": "00f3f1176ace",
+      "jobs_in_flight": 6
+    },
+    {
+      "at_s": 171.3,
+      "container": "26790c8219ba",
+      "jobs_in_flight": 4
+    },
+    {
+      "at_s": 176.5,
+      "container": "81856c1ae4a3",
+      "jobs_in_flight": 4
+    },
+    {
+      "at_s": 179.9,
+      "container": "00f3f1176ace",
+      "jobs_in_flight": 5
+    },
+    {
+      "at_s": 184.5,
+      "container": "b9031248f7a1",
+      "jobs_in_flight": 5
+    },
+    {
+      "at_s": 189.2,
+      "container": "f4e8b050792a",
+      "jobs_in_flight": 0
+    },
+    {
+      "at_s": 193.5,
+      "container": "26790c8219ba",
+      "jobs_in_flight": 0
+    }
+  ]
+}

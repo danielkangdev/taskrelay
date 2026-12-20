@@ -1,0 +1,1025 @@
+{
+  "experiment": "E5 batched completion",
+  "method": "10000 pre-inserted bench(write) jobs per run, claim batch 10, skip_locked, worker loops in one process. Each combination of workers, run log and COMPLETE_BUFFER once per invocation, order reversed on even repetitions. Time = max(finished_at) - pool start, on the server clock. Worker loops use their own connections, closed before counters are read. Commits from pg_stat_database (includes the few monitoring queries of the harness); WAL bytes from the WAL insert position; WAL syncs from pg_stat_wal.",
+  "environment": {
+    "timestamp": "2026-12-20T02:57:28.231Z",
+    "client": {
+      "in_docker": true,
+      "node": "v22.24.0",
+      "platform": "linux 6.18.58.1-microsoft-standard-WSL2",
+      "cpu_model": "13th Gen Intel(R) Core(TM) i7-1365U",
+      "cpu_cores": 12,
+      "mem_gb": 7.6
+    },
+    "postgres": {
+      "version": "16.16 (Debian 16.16-1.pgdg13+1)",
+      "in_docker": true,
+      "container_cpu_limit": "1200000 100000",
+      "settings": {
+        "fsync": "on",
+        "max_connections": "200",
+        "max_wal_size": "1024 MB",
+        "shared_buffers": "16384 8kB",
+        "synchronous_commit": "on",
+        "wal_level": "replica",
+        "work_mem": "4096 kB"
+      }
+    },
+    "bench_synchronous_commit": "on",
+    "host_note": "Windows 11 host, Docker Desktop (WSL2 VM); client and PostgreSQL share the VM."
+  },
+  "runs": [
+    {
+      "rep": 4,
+      "workers": 32,
+      "batch": 10,
+      "complete_buffer": 100,
+      "run_log": false,
+      "jobs": 10000,
+      "seconds": 1.14,
+      "throughput": 8761,
+      "commits_per_job": 1.137,
+      "wal_bytes_per_job": 1674,
+      "wal_syncs_per_job": 0.123,
+      "claim_ms": {
+        "p50": 3.85,
+        "p95": 6.62
+      },
+      "db_cpu_cores": 3.82,
+      "client_cpu_cores": 1.31,
+      "backends_by_state": {
+        "idle": 16.82,
+        "LWLock:WALWrite": 13.55,
+        "CPU": 2.09,
+        "IO:WALSync": 0.91,
+        "LWLock:BufferContent": 0.27,
+        "LWLock:WALInsert": 0.18,
+        "Client:ClientRead": 0.18
+      },
+      "wal": {
+        "records": 214802,
+        "bytes": 20788522,
+        "writes": 1269,
+        "syncs": 1226,
+        "write_ms": 0,
+        "sync_ms": 0
+      },
+      "top_statements": [
+        {
+          "query": "WITH next AS ( SELECT id FROM jobs WHERE queue = $1 AND status = $5 AND run_at <= now(",
+          "calls": 1032,
+          "total_ms": 1037,
+          "mean_ms": 1.005,
+          "io_ms": 3
+        },
+        {
+          "query": "INSERT INTO reports (job_id, report_key, payload) VALUES ($1, $2, $3) ON CONFLICT (",
+          "calls": 10000,
+          "total_ms": 500,
+          "mean_ms": 0.05,
+          "io_ms": 9
+        },
+        {
+          "query": "WITH held AS ( SELECT j.id FROM unnest($1::uuid[], $2::uuid[]) AS h(id, token) JOIN jo",
+          "calls": 233,
+          "total_ms": 261,
+          "mean_ms": 1.119,
+          "io_ms": 2
+        },
+        {
+          "query": "SELECT extract($2 FROM max(finished_at) - $1::timestamptz)::float8 AS secs FROM jobs",
+          "calls": 1,
+          "total_ms": 1,
+          "mean_ms": 1.091,
+          "io_ms": 0
+        },
+        {
+          "query": "SELECT status, count(*)::int AS n FROM jobs GROUP BY status",
+          "calls": 1,
+          "total_ms": 1,
+          "mean_ms": 1.069,
+          "io_ms": 0
+        },
+        {
+          "query": "SET application_name = 'bench-workers'",
+          "calls": 35,
+          "total_ms": 0,
+          "mean_ms": 0.012,
+          "io_ms": 0
+        }
+      ],
+      "duplicates": null,
+      "statuses": {
+        "succeeded": 10000
+      }
+    },
+    {
+      "rep": 4,
+      "workers": 32,
+      "batch": 10,
+      "complete_buffer": 0,
+      "run_log": false,
+      "jobs": 10000,
+      "seconds": 2.23,
+      "throughput": 4494,
+      "commits_per_job": 2.115,
+      "wal_bytes_per_job": 1664,
+      "wal_syncs_per_job": 0.199,
+      "claim_ms": {
+        "p50": 4.35,
+        "p95": 7.29
+      },
+      "db_cpu_cores": 4.59,
+      "client_cpu_cores": 0.96,
+      "backends_by_state": {
+        "LWLock:WALWrite": 20.82,
+        "idle": 8.36,
+        "CPU": 2.86,
+        "IO:WALSync": 1,
+        "Client:ClientRead": 0.45,
+        "LWLock:BufferContent": 0.05
+      },
+      "wal": {
+        "records": 216149,
+        "bytes": 20686530,
+        "writes": 2026,
+        "syncs": 1990,
+        "write_ms": 0,
+        "sync_ms": 0
+      },
+      "top_statements": [
+        {
+          "query": "UPDATE jobs SET status = $3, finished_at = now(), lease_expires_at = $4, last_error = $5 ",
+          "calls": 10000,
+          "total_ms": 2074,
+          "mean_ms": 0.207,
+          "io_ms": 3
+        },
+        {
+          "query": "WITH next AS ( SELECT id FROM jobs WHERE queue = $1 AND status = $5 AND run_at <= now(",
+          "calls": 1032,
+          "total_ms": 798,
+          "mean_ms": 0.773,
+          "io_ms": 3
+        },
+        {
+          "query": "INSERT INTO reports (job_id, report_key, payload) VALUES ($1, $2, $3) ON CONFLICT (",
+          "calls": 10000,
+          "total_ms": 586,
+          "mean_ms": 0.059,
+          "io_ms": 11
+        },
+        {
+          "query": "SELECT extract($2 FROM max(finished_at) - $1::timestamptz)::float8 AS secs FROM jobs",
+          "calls": 1,
+          "total_ms": 2,
+          "mean_ms": 1.73,
+          "io_ms": 0
+        },
+        {
+          "query": "SELECT status, count(*)::int AS n FROM jobs GROUP BY status",
+          "calls": 1,
+          "total_ms": 2,
+          "mean_ms": 1.717,
+          "io_ms": 0
+        },
+        {
+          "query": "SET application_name = 'bench-workers'",
+          "calls": 34,
+          "total_ms": 1,
+          "mean_ms": 0.015,
+          "io_ms": 0
+        }
+      ],
+      "duplicates": null,
+      "statuses": {
+        "succeeded": 10000
+      }
+    },
+    {
+      "rep": 4,
+      "workers": 32,
+      "batch": 10,
+      "complete_buffer": 100,
+      "run_log": true,
+      "jobs": 10000,
+      "seconds": 2.69,
+      "throughput": 3717,
+      "commits_per_job": 2.164,
+      "wal_bytes_per_job": 2017,
+      "wal_syncs_per_job": 0.21,
+      "claim_ms": {
+        "p50": 5.72,
+        "p95": 10.41
+      },
+      "db_cpu_cores": 4.06,
+      "client_cpu_cores": 1.03,
+      "backends_by_state": {
+        "LWLock:WALWrite": 16.92,
+        "idle": 13.96,
+        "CPU": 2.23,
+        "IO:WALSync": 0.96,
+        "Client:ClientRead": 0.46,
+        "LWLock:BufferContent": 0.08
+      },
+      "wal": {
+        "records": 256325,
+        "bytes": 24133031,
+        "writes": 2137,
+        "syncs": 2103,
+        "write_ms": 0,
+        "sync_ms": 0
+      },
+      "top_statements": [
+        {
+          "query": "WITH next AS ( SELECT id FROM jobs WHERE queue = $1 AND status = $5 AND run_at <= now(",
+          "calls": 1032,
+          "total_ms": 1145,
+          "mean_ms": 1.11,
+          "io_ms": 5
+        },
+        {
+          "query": "INSERT INTO reports (job_id, report_key, payload) VALUES ($1, $2, $3) ON CONFLICT (",
+          "calls": 10000,
+          "total_ms": 754,
+          "mean_ms": 0.075,
+          "io_ms": 14
+        },
+        {
+          "query": "INSERT INTO job_runs (job_id, worker_id, attempt, lease_token) VALUES ($1, $2, $3, $4)",
+          "calls": 10000,
+          "total_ms": 521,
+          "mean_ms": 0.052,
+          "io_ms": 10
+        },
+        {
+          "query": "WITH held AS ( SELECT j.id FROM unnest($1::uuid[], $2::uuid[]) AS h(id, token) JOIN jo",
+          "calls": 476,
+          "total_ms": 518,
+          "mean_ms": 1.089,
+          "io_ms": 3
+        },
+        {
+          "query": "SELECT count(*) AS runs, count(DISTINCT job_id) AS d FROM job_runs",
+          "calls": 1,
+          "total_ms": 3,
+          "mean_ms": 2.76,
+          "io_ms": 0
+        },
+        {
+          "query": "SELECT status, count(*)::int AS n FROM jobs GROUP BY status",
+          "calls": 1,
+          "total_ms": 2,
+          "mean_ms": 1.645,
+          "io_ms": 0
+        }
+      ],
+      "duplicates": 0,
+      "statuses": {
+        "succeeded": 10000
+      }
+    },
+    {
+      "rep": 4,
+      "workers": 32,
+      "batch": 10,
+      "complete_buffer": 0,
+      "run_log": true,
+      "jobs": 10000,
+      "seconds": 4.22,
+      "throughput": 2369,
+      "commits_per_job": 3.118,
+      "wal_bytes_per_job": 1998,
+      "wal_syncs_per_job": 0.31,
+      "claim_ms": {
+        "p50": 5.63,
+        "p95": 12.22
+      },
+      "db_cpu_cores": 4.23,
+      "client_cpu_cores": 0.96,
+      "backends_by_state": {
+        "LWLock:WALWrite": 16.52,
+        "idle": 12.79,
+        "CPU": 2.74,
+        "IO:WALSync": 0.95,
+        "Client:ClientRead": 0.52,
+        "LWLock:BufferContent": 0.17,
+        "LWLock:WALInsert": 0.07
+      },
+      "wal": {
+        "records": 256807,
+        "bytes": 23926671,
+        "writes": 3134,
+        "syncs": 3097,
+        "write_ms": 0,
+        "sync_ms": 0
+      },
+      "top_statements": [
+        {
+          "query": "UPDATE jobs SET status = $3, finished_at = now(), lease_expires_at = $4, last_error = $5 ",
+          "calls": 10000,
+          "total_ms": 2808,
+          "mean_ms": 0.281,
+          "io_ms": 4
+        },
+        {
+          "query": "WITH next AS ( SELECT id FROM jobs WHERE queue = $1 AND status = $5 AND run_at <= now(",
+          "calls": 1032,
+          "total_ms": 1181,
+          "mean_ms": 1.144,
+          "io_ms": 4
+        },
+        {
+          "query": "INSERT INTO reports (job_id, report_key, payload) VALUES ($1, $2, $3) ON CONFLICT (",
+          "calls": 10000,
+          "total_ms": 758,
+          "mean_ms": 0.076,
+          "io_ms": 16
+        },
+        {
+          "query": "INSERT INTO job_runs (job_id, worker_id, attempt, lease_token) VALUES ($1, $2, $3, $4)",
+          "calls": 10000,
+          "total_ms": 530,
+          "mean_ms": 0.053,
+          "io_ms": 13
+        },
+        {
+          "query": "SELECT count(*) AS runs, count(DISTINCT job_id) AS d FROM job_runs",
+          "calls": 1,
+          "total_ms": 2,
+          "mean_ms": 2.365,
+          "io_ms": 0
+        },
+        {
+          "query": "SELECT status, count(*)::int AS n FROM jobs GROUP BY status",
+          "calls": 1,
+          "total_ms": 2,
+          "mean_ms": 1.599,
+          "io_ms": 0
+        }
+      ],
+      "duplicates": 0,
+      "statuses": {
+        "succeeded": 10000
+      }
+    },
+    {
+      "rep": 4,
+      "workers": 8,
+      "batch": 10,
+      "complete_buffer": 100,
+      "run_log": false,
+      "jobs": 10000,
+      "seconds": 3.61,
+      "throughput": 2772,
+      "commits_per_job": 1.214,
+      "wal_bytes_per_job": 1658,
+      "wal_syncs_per_job": 0.328,
+      "claim_ms": {
+        "p50": 3.63,
+        "p95": 5.56
+      },
+      "db_cpu_cores": 1.9,
+      "client_cpu_cores": 0.61,
+      "backends_by_state": {
+        "LWLock:WALWrite": 4.83,
+        "idle": 3.44,
+        "CPU": 1.31,
+        "IO:WALSync": 0.97,
+        "LWLock:BufferContent": 0.11,
+        "Client:ClientRead": 0.03,
+        "IO:WALWrite": 0.03
+      },
+      "wal": {
+        "records": 216833,
+        "bytes": 20644297,
+        "writes": 3315,
+        "syncs": 3278,
+        "write_ms": 0,
+        "sync_ms": 0
+      },
+      "top_statements": [
+        {
+          "query": "WITH next AS ( SELECT id FROM jobs WHERE queue = $1 AND status = $5 AND run_at <= now(",
+          "calls": 1008,
+          "total_ms": 658,
+          "mean_ms": 0.653,
+          "io_ms": 2
+        },
+        {
+          "query": "INSERT INTO reports (job_id, report_key, payload) VALUES ($1, $2, $3) ON CONFLICT (",
+          "calls": 10000,
+          "total_ms": 581,
+          "mean_ms": 0.058,
+          "io_ms": 10
+        },
+        {
+          "query": "WITH held AS ( SELECT j.id FROM unnest($1::uuid[], $2::uuid[]) AS h(id, token) JOIN jo",
+          "calls": 1035,
+          "total_ms": 534,
+          "mean_ms": 0.516,
+          "io_ms": 3
+        },
+        {
+          "query": "SELECT status, count(*)::int AS n FROM jobs GROUP BY status",
+          "calls": 1,
+          "total_ms": 2,
+          "mean_ms": 1.671,
+          "io_ms": 0
+        },
+        {
+          "query": "SELECT extract($2 FROM max(finished_at) - $1::timestamptz)::float8 AS secs FROM jobs",
+          "calls": 1,
+          "total_ms": 2,
+          "mean_ms": 1.654,
+          "io_ms": 0
+        },
+        {
+          "query": "SET application_name = 'bench-workers'",
+          "calls": 11,
+          "total_ms": 0,
+          "mean_ms": 0.013,
+          "io_ms": 0
+        }
+      ],
+      "duplicates": null,
+      "statuses": {
+        "succeeded": 10000
+      }
+    },
+    {
+      "rep": 4,
+      "workers": 8,
+      "batch": 10,
+      "complete_buffer": 0,
+      "run_log": false,
+      "jobs": 10000,
+      "seconds": 5.94,
+      "throughput": 1683,
+      "commits_per_job": 2.113,
+      "wal_bytes_per_job": 1646,
+      "wal_syncs_per_job": 0.598,
+      "claim_ms": {
+        "p50": 3.01,
+        "p95": 4.95
+      },
+      "db_cpu_cores": 1.74,
+      "client_cpu_cores": 0.5,
+      "backends_by_state": {
+        "LWLock:WALWrite": 4.19,
+        "idle": 3.73,
+        "CPU": 1.1,
+        "IO:WALSync": 0.93,
+        "LWLock:BufferContent": 0.03
+      },
+      "wal": {
+        "records": 216546,
+        "bytes": 20457295,
+        "writes": 6015,
+        "syncs": 5981,
+        "write_ms": 0,
+        "sync_ms": 0
+      },
+      "top_statements": [
+        {
+          "query": "UPDATE jobs SET status = $3, finished_at = now(), lease_expires_at = $4, last_error = $5 ",
+          "calls": 10000,
+          "total_ms": 1380,
+          "mean_ms": 0.138,
+          "io_ms": 4
+        },
+        {
+          "query": "INSERT INTO reports (job_id, report_key, payload) VALUES ($1, $2, $3) ON CONFLICT (",
+          "calls": 10000,
+          "total_ms": 529,
+          "mean_ms": 0.053,
+          "io_ms": 8
+        },
+        {
+          "query": "WITH next AS ( SELECT id FROM jobs WHERE queue = $1 AND status = $5 AND run_at <= now(",
+          "calls": 1008,
+          "total_ms": 492,
+          "mean_ms": 0.488,
+          "io_ms": 2
+        },
+        {
+          "query": "SELECT status, count(*)::int AS n FROM jobs GROUP BY status",
+          "calls": 1,
+          "total_ms": 1,
+          "mean_ms": 1.45,
+          "io_ms": 0
+        },
+        {
+          "query": "SELECT extract($2 FROM max(finished_at) - $1::timestamptz)::float8 AS secs FROM jobs",
+          "calls": 1,
+          "total_ms": 1,
+          "mean_ms": 1.214,
+          "io_ms": 0
+        },
+        {
+          "query": "SELECT *, now() AS now FROM schedules WHERE enabled AND next_run_at <= now() ORD",
+          "calls": 5,
+          "total_ms": 0,
+          "mean_ms": 0.03,
+          "io_ms": 0
+        }
+      ],
+      "duplicates": null,
+      "statuses": {
+        "succeeded": 10000
+      }
+    },
+    {
+      "rep": 4,
+      "workers": 8,
+      "batch": 10,
+      "complete_buffer": 100,
+      "run_log": true,
+      "jobs": 10000,
+      "seconds": 5.05,
+      "throughput": 1978,
+      "commits_per_job": 2.305,
+      "wal_bytes_per_job": 1986,
+      "wal_syncs_per_job": 0.574,
+      "claim_ms": {
+        "p50": 2.87,
+        "p95": 3.87
+      },
+      "db_cpu_cores": 1.73,
+      "client_cpu_cores": 0.52,
+      "backends_by_state": {
+        "LWLock:WALWrite": 5.22,
+        "idle": 3.62,
+        "CPU": 1.02,
+        "IO:WALSync": 0.88,
+        "Client:ClientRead": 0.04,
+        "LWLock:BufferContent": 0.02
+      },
+      "wal": {
+        "records": 258331,
+        "bytes": 23844538,
+        "writes": 5780,
+        "syncs": 5743,
+        "write_ms": 0,
+        "sync_ms": 0
+      },
+      "top_statements": [
+        {
+          "query": "WITH held AS ( SELECT j.id FROM unnest($1::uuid[], $2::uuid[]) AS h(id, token) JOIN jo",
+          "calls": 1935,
+          "total_ms": 608,
+          "mean_ms": 0.314,
+          "io_ms": 3
+        },
+        {
+          "query": "INSERT INTO reports (job_id, report_key, payload) VALUES ($1, $2, $3) ON CONFLICT (",
+          "calls": 10000,
+          "total_ms": 477,
+          "mean_ms": 0.048,
+          "io_ms": 9
+        },
+        {
+          "query": "WITH next AS ( SELECT id FROM jobs WHERE queue = $1 AND status = $5 AND run_at <= now(",
+          "calls": 1008,
+          "total_ms": 465,
+          "mean_ms": 0.461,
+          "io_ms": 2
+        },
+        {
+          "query": "INSERT INTO job_runs (job_id, worker_id, attempt, lease_token) VALUES ($1, $2, $3, $4)",
+          "calls": 10000,
+          "total_ms": 290,
+          "mean_ms": 0.029,
+          "io_ms": 7
+        },
+        {
+          "query": "SELECT count(*) AS runs, count(DISTINCT job_id) AS d FROM job_runs",
+          "calls": 1,
+          "total_ms": 2,
+          "mean_ms": 2.176,
+          "io_ms": 0
+        },
+        {
+          "query": "SELECT status, count(*)::int AS n FROM jobs GROUP BY status",
+          "calls": 1,
+          "total_ms": 2,
+          "mean_ms": 1.571,
+          "io_ms": 0
+        }
+      ],
+      "duplicates": 0,
+      "statuses": {
+        "succeeded": 10000
+      }
+    },
+    {
+      "rep": 4,
+      "workers": 8,
+      "batch": 10,
+      "complete_buffer": 0,
+      "run_log": true,
+      "jobs": 10000,
+      "seconds": 7.08,
+      "throughput": 1413,
+      "commits_per_job": 3.114,
+      "wal_bytes_per_job": 1967,
+      "wal_syncs_per_job": 0.842,
+      "claim_ms": {
+        "p50": 2.7,
+        "p95": 3.67
+      },
+      "db_cpu_cores": 1.6,
+      "client_cpu_cores": 0.45,
+      "backends_by_state": {
+        "LWLock:WALWrite": 4.41,
+        "idle": 3.8,
+        "IO:WALSync": 0.97,
+        "CPU": 0.93,
+        "Client:ClientRead": 0.01,
+        "IO:DataFileExtend": 0.01,
+        "LWLock:BufferContent": 0.01
+      },
+      "wal": {
+        "records": 256585,
+        "bytes": 23582269,
+        "writes": 8426,
+        "syncs": 8421,
+        "write_ms": 0,
+        "sync_ms": 0
+      },
+      "top_statements": [
+        {
+          "query": "UPDATE jobs SET status = $3, finished_at = now(), lease_expires_at = $4, last_error = $5 ",
+          "calls": 10000,
+          "total_ms": 1231,
+          "mean_ms": 0.123,
+          "io_ms": 3
+        },
+        {
+          "query": "INSERT INTO reports (job_id, report_key, payload) VALUES ($1, $2, $3) ON CONFLICT (",
+          "calls": 10000,
+          "total_ms": 462,
+          "mean_ms": 0.046,
+          "io_ms": 9
+        },
+        {
+          "query": "WITH next AS ( SELECT id FROM jobs WHERE queue = $1 AND status = $5 AND run_at <= now(",
+          "calls": 1008,
+          "total_ms": 444,
+          "mean_ms": 0.441,
+          "io_ms": 2
+        },
+        {
+          "query": "INSERT INTO job_runs (job_id, worker_id, attempt, lease_token) VALUES ($1, $2, $3, $4)",
+          "calls": 10000,
+          "total_ms": 287,
+          "mean_ms": 0.029,
+          "io_ms": 6
+        },
+        {
+          "query": "SELECT count(*) AS runs, count(DISTINCT job_id) AS d FROM job_runs",
+          "calls": 1,
+          "total_ms": 2,
+          "mean_ms": 2.267,
+          "io_ms": 0
+        },
+        {
+          "query": "SELECT status, count(*)::int AS n FROM jobs GROUP BY status",
+          "calls": 1,
+          "total_ms": 2,
+          "mean_ms": 1.667,
+          "io_ms": 0
+        }
+      ],
+      "duplicates": 0,
+      "statuses": {
+        "succeeded": 10000
+      }
+    },
+    {
+      "rep": 4,
+      "workers": 1,
+      "batch": 10,
+      "complete_buffer": 100,
+      "run_log": false,
+      "jobs": 10000,
+      "seconds": 15.15,
+      "throughput": 660,
+      "commits_per_job": 2.114,
+      "wal_bytes_per_job": 1691,
+      "wal_syncs_per_job": 2.092,
+      "claim_ms": {
+        "p50": 1.65,
+        "p95": 2.61
+      },
+      "db_cpu_cores": 0.62,
+      "client_cpu_cores": 0.25,
+      "backends_by_state": {
+        "idle": 3.02,
+        "IO:WALSync": 0.92,
+        "CPU": 0.33,
+        "LWLock:WALWrite": 0.3,
+        "IO:WALWrite": 0.02,
+        "Client:ClientRead": 0.01
+      },
+      "wal": {
+        "records": 226428,
+        "bytes": 20935308,
+        "writes": 20928,
+        "syncs": 20924,
+        "write_ms": 0,
+        "sync_ms": 0
+      },
+      "top_statements": [
+        {
+          "query": "WITH held AS ( SELECT j.id FROM unnest($1::uuid[], $2::uuid[]) AS h(id, token) JOIN jo",
+          "calls": 9920,
+          "total_ms": 961,
+          "mean_ms": 0.097,
+          "io_ms": 3
+        },
+        {
+          "query": "INSERT INTO reports (job_id, report_key, payload) VALUES ($1, $2, $3) ON CONFLICT (",
+          "calls": 10000,
+          "total_ms": 368,
+          "mean_ms": 0.037,
+          "io_ms": 7
+        },
+        {
+          "query": "WITH next AS ( SELECT id FROM jobs WHERE queue = $1 AND status = $5 AND run_at <= now(",
+          "calls": 1001,
+          "total_ms": 329,
+          "mean_ms": 0.329,
+          "io_ms": 0
+        },
+        {
+          "query": "SELECT extract($2 FROM max(finished_at) - $1::timestamptz)::float8 AS secs FROM jobs",
+          "calls": 1,
+          "total_ms": 1,
+          "mean_ms": 1.371,
+          "io_ms": 0
+        },
+        {
+          "query": "WITH held AS ( SELECT j.id FROM unnest($1::uuid[], $2::uuid[]) AS h(id, token) JOIN jo",
+          "calls": 1,
+          "total_ms": 1,
+          "mean_ms": 1.312,
+          "io_ms": 0
+        },
+        {
+          "query": "SELECT status, count(*)::int AS n FROM jobs GROUP BY status",
+          "calls": 1,
+          "total_ms": 1,
+          "mean_ms": 1.277,
+          "io_ms": 0
+        }
+      ],
+      "duplicates": null,
+      "statuses": {
+        "succeeded": 10000
+      }
+    },
+    {
+      "rep": 4,
+      "workers": 1,
+      "batch": 10,
+      "complete_buffer": 0,
+      "run_log": false,
+      "jobs": 10000,
+      "seconds": 18.57,
+      "throughput": 538,
+      "commits_per_job": 2.127,
+      "wal_bytes_per_job": 1676,
+      "wal_syncs_per_job": 2.101,
+      "claim_ms": {
+        "p50": 1.34,
+        "p95": 2.07
+      },
+      "db_cpu_cores": 0.32,
+      "client_cpu_cores": 0.16,
+      "backends_by_state": {
+        "idle": 2.72,
+        "IO:WALSync": 0.86,
+        "CPU": 0.08,
+        "IO:WALWrite": 0.01
+      },
+      "wal": {
+        "records": 217535,
+        "bytes": 20792354,
+        "writes": 21050,
+        "syncs": 21011,
+        "write_ms": 0,
+        "sync_ms": 0
+      },
+      "top_statements": [
+        {
+          "query": "UPDATE jobs SET status = $3, finished_at = now(), lease_expires_at = $4, last_error = $5 ",
+          "calls": 10000,
+          "total_ms": 619,
+          "mean_ms": 0.062,
+          "io_ms": 3
+        },
+        {
+          "query": "INSERT INTO reports (job_id, report_key, payload) VALUES ($1, $2, $3) ON CONFLICT (",
+          "calls": 10000,
+          "total_ms": 288,
+          "mean_ms": 0.029,
+          "io_ms": 6
+        },
+        {
+          "query": "WITH next AS ( SELECT id FROM jobs WHERE queue = $1 AND status = $5 AND run_at <= now(",
+          "calls": 1001,
+          "total_ms": 248,
+          "mean_ms": 0.248,
+          "io_ms": 1
+        },
+        {
+          "query": "SELECT extract($2 FROM max(finished_at) - $1::timestamptz)::float8 AS secs FROM jobs",
+          "calls": 1,
+          "total_ms": 1,
+          "mean_ms": 1.285,
+          "io_ms": 0
+        },
+        {
+          "query": "SELECT status, count(*)::int AS n FROM jobs GROUP BY status",
+          "calls": 1,
+          "total_ms": 1,
+          "mean_ms": 1.174,
+          "io_ms": 0
+        },
+        {
+          "query": "WITH held AS ( SELECT j.id FROM unnest($1::uuid[], $2::uuid[]) AS h(id, token) JOIN jo",
+          "calls": 1,
+          "total_ms": 1,
+          "mean_ms": 0.889,
+          "io_ms": 0
+        }
+      ],
+      "duplicates": null,
+      "statuses": {
+        "succeeded": 10000
+      }
+    },
+    {
+      "rep": 4,
+      "workers": 1,
+      "batch": 10,
+      "complete_buffer": 100,
+      "run_log": true,
+      "jobs": 10000,
+      "seconds": 23.72,
+      "throughput": 422,
+      "commits_per_job": 3.132,
+      "wal_bytes_per_job": 2019,
+      "wal_syncs_per_job": 3.101,
+      "claim_ms": {
+        "p50": 1.78,
+        "p95": 2.84
+      },
+      "db_cpu_cores": 0.47,
+      "client_cpu_cores": 0.19,
+      "backends_by_state": {
+        "idle": 3.51,
+        "IO:WALSync": 0.76,
+        "LWLock:WALWrite": 0.31,
+        "CPU": 0.17
+      },
+      "wal": {
+        "records": 267274,
+        "bytes": 23989796,
+        "writes": 31038,
+        "syncs": 31005,
+        "write_ms": 0,
+        "sync_ms": 0
+      },
+      "top_statements": [
+        {
+          "query": "WITH held AS ( SELECT j.id FROM unnest($1::uuid[], $2::uuid[]) AS h(id, token) JOIN jo",
+          "calls": 10000,
+          "total_ms": 911,
+          "mean_ms": 0.091,
+          "io_ms": 3
+        },
+        {
+          "query": "INSERT INTO reports (job_id, report_key, payload) VALUES ($1, $2, $3) ON CONFLICT (",
+          "calls": 10000,
+          "total_ms": 355,
+          "mean_ms": 0.036,
+          "io_ms": 5
+        },
+        {
+          "query": "WITH next AS ( SELECT id FROM jobs WHERE queue = $1 AND status = $5 AND run_at <= now(",
+          "calls": 1001,
+          "total_ms": 302,
+          "mean_ms": 0.301,
+          "io_ms": 1
+        },
+        {
+          "query": "INSERT INTO job_runs (job_id, worker_id, attempt, lease_token) VALUES ($1, $2, $3, $4)",
+          "calls": 10000,
+          "total_ms": 251,
+          "mean_ms": 0.025,
+          "io_ms": 5
+        },
+        {
+          "query": "SELECT count(*) AS runs, count(DISTINCT job_id) AS d FROM job_runs",
+          "calls": 1,
+          "total_ms": 2,
+          "mean_ms": 2.359,
+          "io_ms": 0
+        },
+        {
+          "query": "SELECT extract($2 FROM max(finished_at) - $1::timestamptz)::float8 AS secs FROM jobs",
+          "calls": 1,
+          "total_ms": 1,
+          "mean_ms": 1.321,
+          "io_ms": 0
+        }
+      ],
+      "duplicates": 0,
+      "statuses": {
+        "succeeded": 10000
+      }
+    },
+    {
+      "rep": 4,
+      "workers": 1,
+      "batch": 10,
+      "complete_buffer": 0,
+      "run_log": true,
+      "jobs": 10000,
+      "seconds": 27.33,
+      "throughput": 366,
+      "commits_per_job": 3.137,
+      "wal_bytes_per_job": 2012,
+      "wal_syncs_per_job": 3.101,
+      "claim_ms": {
+        "p50": 1.36,
+        "p95": 2.24
+      },
+      "db_cpu_cores": 0.31,
+      "client_cpu_cores": 0.16,
+      "backends_by_state": {
+        "idle": 2.23,
+        "IO:WALSync": 0.78,
+        "CPU": 0.14
+      },
+      "wal": {
+        "records": 258297,
+        "bytes": 24082224,
+        "writes": 31053,
+        "syncs": 31012,
+        "write_ms": 0,
+        "sync_ms": 0
+      },
+      "top_statements": [
+        {
+          "query": "UPDATE jobs SET status = $3, finished_at = now(), lease_expires_at = $4, last_error = $5 ",
+          "calls": 10000,
+          "total_ms": 690,
+          "mean_ms": 0.069,
+          "io_ms": 2
+        },
+        {
+          "query": "INSERT INTO reports (job_id, report_key, payload) VALUES ($1, $2, $3) ON CONFLICT (",
+          "calls": 10000,
+          "total_ms": 306,
+          "mean_ms": 0.031,
+          "io_ms": 5
+        },
+        {
+          "query": "WITH next AS ( SELECT id FROM jobs WHERE queue = $1 AND status = $5 AND run_at <= now(",
+          "calls": 1001,
+          "total_ms": 257,
+          "mean_ms": 0.257,
+          "io_ms": 1
+        },
+        {
+          "query": "INSERT INTO job_runs (job_id, worker_id, attempt, lease_token) VALUES ($1, $2, $3, $4)",
+          "calls": 10000,
+          "total_ms": 213,
+          "mean_ms": 0.021,
+          "io_ms": 5
+        },
+        {
+          "query": "SELECT extract($2 FROM max(finished_at) - $1::timestamptz)::float8 AS secs FROM jobs",
+          "calls": 1,
+          "total_ms": 1,
+          "mean_ms": 1.486,
+          "io_ms": 0
+        },
+        {
+          "query": "SELECT status, count(*)::int AS n FROM jobs GROUP BY status",
+          "calls": 1,
+          "total_ms": 1,
+          "mean_ms": 1.338,
+          "io_ms": 0
+        }
+      ],
+      "duplicates": 0,
+      "statuses": {
+        "succeeded": 10000
+      }
+    }
+  ]
+}

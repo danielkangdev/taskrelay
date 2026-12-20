@@ -1,0 +1,128 @@
+{
+  "experiment": "E6 partial vs full indexes",
+  "method": "20000 bench(write) jobs, 8 worker loops, claim batch 10, COMPLETE_BUFFER 0, run log on, with 0 succeeded jobs (finished 2 days ago) already in the table. Index sizes after VACUUM ANALYZE and after the run. Count queries: EXPLAIN ANALYZE execution time, 20 times each, after the run. Prune: pruneOnce(batch 1000, retention 1 day) until done or 60 s.",
+  "environment": {
+    "timestamp": "2026-12-20T03:11:12.636Z",
+    "client": {
+      "in_docker": true,
+      "node": "v22.24.0",
+      "platform": "linux 6.18.58.1-microsoft-standard-WSL2",
+      "cpu_model": "13th Gen Intel(R) Core(TM) i7-1365U",
+      "cpu_cores": 12,
+      "mem_gb": 7.6
+    },
+    "postgres": {
+      "version": "16.16 (Debian 16.16-1.pgdg13+1)",
+      "in_docker": true,
+      "container_cpu_limit": "1200000 100000",
+      "settings": {
+        "fsync": "on",
+        "max_connections": "200",
+        "max_wal_size": "1024 MB",
+        "shared_buffers": "16384 8kB",
+        "synchronous_commit": "on",
+        "wal_level": "replica",
+        "work_mem": "4096 kB"
+      }
+    },
+    "bench_synchronous_commit": "on",
+    "host_note": "Windows 11 host, Docker Desktop (WSL2 VM); client and PostgreSQL share the VM."
+  },
+  "indexes": "old",
+  "background_jobs": 0,
+  "rep": 3,
+  "jobs": 20000,
+  "workers": 8,
+  "seconds": 15.73,
+  "throughput": 1271,
+  "claim_ms": {
+    "p50": 2.9,
+    "p95": 4.81,
+    "p99": 6.43
+  },
+  "wal_bytes_per_job": 2283,
+  "wal": {
+    "records": 575901,
+    "bytes": 55157834,
+    "writes": 17915,
+    "syncs": 17115,
+    "write_ms": 0,
+    "sync_ms": 0
+  },
+  "index_bytes_before": {
+    "jobs_claim_idx": 1843200,
+    "jobs_idempotency_idx": 147456,
+    "jobs_lease_idx": 147456,
+    "jobs_pkey": 786432
+  },
+  "index_bytes_after": {
+    "jobs_claim_idx": 5668864,
+    "jobs_idempotency_idx": 270336,
+    "jobs_lease_idx": 368640,
+    "jobs_pkey": 1212416
+  },
+  "count_query_ms": {
+    "metrics_group_by_queue_status": {
+      "p50": 5.303,
+      "p95": 6.37,
+      "plan": "\"Node Type\":\"Aggregate\",\"Strategy\":\"Hashed\",\"Partial Mode\":\"Simple\" | \"Node Type\":\"Seq Scan\",\"Parent Relationship\":\"Outer\""
+    },
+    "queue_stats": {
+      "p50": 5.778,
+      "p95": 7.46,
+      "plan": "\"Node Type\":\"Aggregate\",\"Strategy\":\"Hashed\",\"Partial Mode\":\"Simple\" | \"Node Type\":\"Seq Scan\",\"Parent Relationship\":\"Outer\""
+    }
+  },
+  "prune": {
+    "deleted": 0,
+    "seconds": 0,
+    "jobs_per_s": null,
+    "finished": true
+  },
+  "duplicates": 0,
+  "db_cpu_cores": 1.53,
+  "top_statements": [
+    {
+      "query": "UPDATE jobs SET status = $3, finished_at = now(), lease_expires_at = $4, last_error = $5 ",
+      "calls": 20000,
+      "total_ms": 2650,
+      "mean_ms": 0.133,
+      "io_ms": 13
+    },
+    {
+      "query": "WITH next AS ( SELECT id FROM jobs WHERE queue = $1 AND status = $5 AND run_at <= now(",
+      "calls": 2008,
+      "total_ms": 1142,
+      "mean_ms": 0.569,
+      "io_ms": 13
+    },
+    {
+      "query": "INSERT INTO reports (job_id, report_key, payload) VALUES ($1, $2, $3) ON CONFLICT (",
+      "calls": 20000,
+      "total_ms": 955,
+      "mean_ms": 0.048,
+      "io_ms": 17
+    },
+    {
+      "query": "INSERT INTO job_runs (job_id, worker_id, attempt, lease_token) VALUES ($1, $2, $3, $4)",
+      "calls": 20000,
+      "total_ms": 612,
+      "mean_ms": 0.031,
+      "io_ms": 14
+    },
+    {
+      "query": "SELECT extract($2 FROM max(finished_at) - $1::timestamptz)::float8 AS secs FROM jobs WHERE",
+      "calls": 1,
+      "total_ms": 6,
+      "mean_ms": 5.689,
+      "io_ms": 0
+    },
+    {
+      "query": "WITH held AS ( SELECT j.id FROM unnest($1::uuid[], $2::uuid[]) AS h(id, token) JOIN jo",
+      "calls": 8,
+      "total_ms": 4,
+      "mean_ms": 0.439,
+      "io_ms": 0
+    }
+  ]
+}

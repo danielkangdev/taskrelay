@@ -68,7 +68,7 @@ stateDiagram-v2
 
 ## Results
 
-All numbers below were produced by the scripts in `bench/`. This section is generated from `bench/results/*.json` by `npm run bench:report`. Every results file records its environment: CPU, memory, PostgreSQL version and settings, and whether it ran in Docker.
+All numbers below were produced by the scripts in `bench/`. The E1-E4 tables are generated from `bench/results/*.json` by `npm run bench:report`. Every results file records its environment: CPU, memory, PostgreSQL version and settings, and whether it ran in Docker.
 
 <!-- results:start -->
 
@@ -169,6 +169,41 @@ _Source: `bench/results/e4_chaos_2026-11-17.json`. 10000 report jobs (simulate_m
 - `reports` has exactly one row per succeeded job. Note that "0 duplicate report rows" is guaranteed by the `UNIQUE (report_key)` constraint, so the meaningful checks are that rows equal succeeded jobs and that no succeeded job is missing its report.
 - Only **1** re-execution actually collided with an earlier attempt's report. The simulated work sits *before* the write, so few kills landed in the narrow write→complete window. That window is covered deterministically by test 4, where fault injection crashes exactly there.
 
+### E5 and E6 — batched completion and partial indexes
+
+Measured on 19 December 2026 on the same laptop (files are dated in UTC). Medians over repetitions, with the range of single runs in brackets. These tables are not produced by `bench:report`.
+
+**E5: batched completion.** 10,000 jobs per run, claim batch 10, 5 repetitions with the order reversed on every other one. "Gain" is the range of the paired ratios within a repetition.
+
+| workers | run log | jobs/s, `COMPLETE_BUFFER=0` | jobs/s, `COMPLETE_BUFFER=100` | gain | commits per job |
+| --- | --- | --- | --- | --- | --- |
+| 1 | on | 383 [286–431] | 422 [388–515] | 1.01–1.36× | 3.13 → 3.13 |
+| 8 | on | 1,390 [1,350–1,442] | **1,858** [1,769–1,978] | 1.28–1.40× | 3.11 → 2.31 |
+| 32 | on | 2,773 [2,369–2,824] | **3,982** [3,717–4,231] | 1.40–1.57× | 3.12 → 2.16 |
+| 1 | off | 534 [415–643] | 660 [587–788] | 1.23–1.41× | 2.13 → 2.12 |
+| 8 | off | 1,861 [1,683–2,081] | **3,339** [2,772–3,502] | 1.63–1.79× | 2.11 → 1.21 |
+| 32 | off | 3,778 [3,558–4,494] | **6,764** [6,486–8,761] | 1.69–1.96× | 2.12 → 1.14 |
+
+Batching removes almost one commit per job, so it pays off once several workers finish jobs during the same flush. One worker has nothing to share a commit with; its smaller gain comes from not waiting for the write. Claiming one job at a time (E2, 8 workers, 3 repetitions) showed little difference with `skip_locked`: 964 jobs/s without batching, 1,068 with it, and the ranges overlap.
+
+**What it costs (E4 with batching).** With 240,000 very short jobs and 4 loops per worker container, 43 kills caused 126 re-runs with batching and 41 kills caused 65 without it. No job was lost or stuck and no report row was duplicated. With the original 100 ms jobs both settings gave 34 re-runs from 38 kills. One run per setting, so read the re-run counts as examples.
+
+**E6: partial indexes.** 20,000 jobs, 8 workers, with 1,000,000 finished jobs already in the table, 3 repetitions.
+
+| | full indexes (001) | partial indexes (002) |
+| --- | --- | --- |
+| claim, lease and cleanup indexes after the run | 134 MB | 42 MB, of which 41 MB is the cleanup index |
+| WAL per job | 3,680 bytes | 3,368 bytes |
+| deleting finished jobs | 4,026 jobs/s [3,022–4,729], stopped after 60 s | **91,937 jobs/s** [84,896–101,056], all of them in 10–12 s |
+| jobs/s | 1,059 [839–1,120] | 1,142 [908–1,262] |
+| status counts for `/metrics`, p50 | 122 ms [119–138] | 127 ms [115–130] |
+
+The clear win is cleanup, about 20 times faster, because the pruner finds its rows through an index instead of scanning. Job throughput did not change measurably: the ranges overlap here, and with an empty table they are wider than any difference.
+
+**Batching off, compared with the version before these features** (batch 10, 10,000 jobs): 383, 1,158 and 2,646 jobs/s before and 367, 1,390 and 2,812 after, with 1, 8 and 32 workers. Single runs varied by up to a factor of two, so this shows no slowdown but could not detect a small one. One of the five runs of the new version is missing: the benchmark's activity sampler was closed in the middle of a query and crashed. That is fixed.
+
+_Sources: `bench/results/e5_completion_r*`, `e6_indexes_*`, `e4_chaos_buffer*`, `e2_claim_strategies_buffer*` and `e1_throughput_regress_*`, all `_2026-12-20.json`._
+
 ## Quick start
 
 Requirements: Docker (with compose v2) and Node.js ≥ 22.12.
@@ -255,7 +290,7 @@ Fault injection ([faults.ts](src/faults.ts)) is inert unless `TASKRELAY_FAULTS` 
 
 **At-least-once plus idempotency.** The queue guarantees that every job runs to completion at least once, as long as some worker survives. It does not guarantee exactly once. A crash after the side effect but before the acknowledgement means the job runs again. E4 measures how often that happens under SIGKILL chaos. "Exactly-once effects" come from making each effect idempotent with a business key (`report_key`), not from the queue. That is cheaper and more honest than distributed transactions.
 
-**Batched completion, and what it costs.** Without batching, a worker loop waits for each finished job's own commit before it claims the next one; that commit is one of about four per job (E1). With `COMPLETE_BUFFER` > 0 the loop hands the finished job to the process's completer and claims the next one. The completer has at most one write in flight and no timer: jobs that finish during a flush form the next batch, so a quiet queue still completes each job at once and batches grow only when commits are slow. This is the flush pipelining of Aether (Johnson et al., VLDB 2010): threads go on with other work while one flush makes many commits durable, and a commit is reported only once it is durable, which here means `onJobDone` and the `succeeded` count only after the write. The price is the crash window. A job that finished but was not yet written is still `running` in the database, and if the process dies it runs again after its lease. Without batching that window is one job per loop; with it, at most `COMPLETE_BUFFER` plus one per loop, which is why `add()` blocks when the buffer is full (test 10 kills a process with a full buffer and counts the re-runs). Heartbeats and completion batches lock rows in id order, otherwise they deadlock. A flush that fails is retried; if it had in fact committed, the retry recognises the rows by their lease token and `succeeded`. A job whose flushes failed three times is written on its own, so one row that always fails cannot hold back the others. Graceful shutdown writes the buffer first; on shutdown timeout the completer stops waiting for its write, the loops end and stop heartbeating, and finished jobs are left to their lease rather than requeued. The default stays `0` until the laptop measurements (E5) are in.
+**Batched completion, and what it costs.** Without batching, a worker loop waits for each finished job's own commit before it claims the next one; that commit is one of about four per job (E1). With `COMPLETE_BUFFER` > 0 the loop hands the finished job to the process's completer and claims the next one. The completer has at most one write in flight and no timer: jobs that finish during a flush form the next batch, so a quiet queue still completes each job at once and batches grow only when commits are slow. This is the flush pipelining of Aether (Johnson et al., VLDB 2010): threads go on with other work while one flush makes many commits durable, and a commit is reported only once it is durable, which here means `onJobDone` and the `succeeded` count only after the write. The price is the crash window. A job that finished but was not yet written is still `running` in the database, and if the process dies it runs again after its lease. Without batching that window is one job per loop; with it, at most `COMPLETE_BUFFER` plus one per loop, which is why `add()` blocks when the buffer is full (test 10 kills a process with a full buffer and counts the re-runs). Heartbeats and completion batches lock rows in id order, otherwise they deadlock. A flush that fails is retried; if it had in fact committed, the retry recognises the rows by their lease token and `succeeded`. A job whose flushes failed three times is written on its own, so one row that always fails cannot hold back the others. Graceful shutdown writes the buffer first; on shutdown timeout the completer stops waiting for its write, the loops end and stop heartbeating, and finished jobs are left to their lease rather than requeued. In E5 batching gave 1.3-1.6 times the throughput with 8 or 32 workers. The default is still `0`, because more jobs run again after a crash; turn it on when handlers are idempotent and throughput matters.
 
 **Periodic jobs without a leader.** One job per tick follows from two things in one transaction: the row lock on the schedule, and moving `next_run_at` forward in the same commit as the job insert. A second scheduler either skips the locked row or, after the first commits, finds `next_run_at` already in the future. A scheduler that dies before commit leaves the tick due (test 11 terminates its backend mid-transaction). Per-tick idempotency keys were considered and dropped: the lock already gives the guarantee, and the keys would have needed a dedup window. If no process ran for a while, the missed ticks become one job and the schedule continues from now; there is no burst of old jobs and no overlap policy (a slow job and the next tick can run at the same time). Re-sending an unchanged schedule on deploy keeps a tick that is already due.
 
@@ -275,7 +310,7 @@ npm run bench:report            # regenerate the tables above from bench/results
 
 Individual runs: `docker compose run --rm bench node dist/bench/e1-throughput.js` (env: `E1_JOBS`, `E1_WORKERS`, `E1_BATCH`, `REPEATS`, `SYNC_COMMIT=off`).
 
-Experiments for the features above (results pending; each invocation is one repetition and writes its own file, so the published E1-E4 tables are not replaced):
+Experiments for batched completion and the partial indexes (each invocation is one repetition and writes its own file, so the published E1-E4 tables are not replaced):
 
 ```bash
 docker compose run --rm -e E5_REP=1 bench node dist/bench/e5-completion.js       # COMPLETE_BUFFER 0 vs 100, 1/8/32 workers, run log on/off
@@ -304,8 +339,8 @@ Papers and other systems consulted for the second round of features:
 
 - **No partitioning, no admin UI, one database.** Out of scope by design.
 - **Periodic jobs are basic.** Five-field cron in UTC only (no time zones, so no daylight-saving gaps either), one job for any number of missed ticks, no overlap policy, minute resolution, accurate to about `SCHEDULER_INTERVAL_MS`.
-- **Finished jobs stay in `jobs` unless retention is configured,** and deleting them ends idempotency-key dedup for them. Per-status counts (`/metrics`, `/queues/:q/stats`) lost the full status index in 002 and scan the table (a parallel sequential scan, about 19 ms over 300,000 rows in a trial run); E6 measures it with a million finished jobs. `GET /dead-letter` reads all dead jobs and sorts them, because `jobs_dead_idx (finished_at)` does not match `ORDER BY finished_at DESC NULLS LAST, id`.
-- **Throughput is bounded by commit latency.** Without batching each job does about 3 commits plus a share of the claim (run log, report write, complete). `COMPLETE_BUFFER` takes the completion out of the loop and shares its commit between jobs, `RUN_LOG=0` drops the run-log insert; E5 measures both. `synchronous_commit=off` for the claim and heartbeat updates only would cut more, and is safe because a lost claim just expires.
+- **Finished jobs stay in `jobs` unless retention is configured,** and deleting them ends idempotency-key dedup for them. Per-status counts (`/metrics`, `/queues/:q/stats`) lost the full status index in 002 and scan the table (a parallel sequential scan): about 130 ms with a million finished jobs, no slower than before 002 (E6). `GET /dead-letter` reads all dead jobs and sorts them, because `jobs_dead_idx (finished_at)` does not match `ORDER BY finished_at DESC NULLS LAST, id`.
+- **Throughput is bounded by commit latency.** Without batching each job does about 3 commits plus a share of the claim (run log, report write, complete). `COMPLETE_BUFFER` takes the completion out of the loop and shares its commit between jobs, `RUN_LOG=0` drops the run-log insert; together they gave 6,764 jobs/s with 32 workers (E5). `synchronous_commit=off` for the claim and heartbeat updates only would cut more, and is safe because a lost claim just expires.
 - **Every enqueue sends a `NOTIFY`.** A transaction that has sent one takes a database-wide lock while it commits, so many concurrent enqueuers serialise on commit ([recall.ai](https://www.recall.ai/blog/postgres-listen-notify-does-not-scale), [DBOS](https://www.dbos.dev/blog/postgres-listen-notify-scalability); the two disagree on whether a later core patch removes it). Claims, heartbeats and completions do not notify. Not measured here.
 - **Heartbeats are never HOT updates.** PostgreSQL can skip index maintenance only when no indexed column changes ([docs](https://www.postgresql.org/docs/16/storage-hot.html)); `lease_expires_at` is indexed for the reaper, so each heartbeat writes a new index entry. A longer lease means fewer heartbeats.
 - **Batching widens the crash window** from one job per loop to `COMPLETE_BUFFER` plus one per loop; those jobs run again. With batching on, the `onJobDone` hook and the duration histogram exclude the completion write, so execution times are not comparable with E1.
