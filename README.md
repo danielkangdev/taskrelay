@@ -1,37 +1,33 @@
 # TaskRelay
 
+**A background job queue on PostgreSQL. Kill a worker in the middle of a job and another one picks it up.**
+
 [![CI](https://github.com/danielkangdev/taskrelay/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/danielkangdev/taskrelay/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![TypeScript 6](https://img.shields.io/badge/TypeScript-6-3178C6?logo=typescript&logoColor=white)](tsconfig.json)
-[![Node.js 22](https://img.shields.io/badge/Node.js-22-5FA04E?logo=nodedotjs&logoColor=white)](package.json)
-![PostgreSQL 16](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white)
-![Fastify 5](https://img.shields.io/badge/Fastify-5-000000?logo=fastify&logoColor=white)
-[![Vitest](https://img.shields.io/badge/tests-Vitest-6E9F18?logo=vitest&logoColor=white)](tests)
-![Prometheus](https://img.shields.io/badge/metrics-Prometheus-E6522C?logo=prometheus&logoColor=white)
-[![Docker Compose](https://img.shields.io/badge/Docker-compose-2496ED?logo=docker&logoColor=white)](docker-compose.yml)
-
-A PostgreSQL-backed background job system (TypeScript, Node.js 22, PostgreSQL 16) built to show that its correctness claims hold, with tests and measurements for each one. Concurrent workers never run the same job at the same time. Crashed workers' jobs come back. A worker that lost its lease can't overwrite the new owner. Re-executions don't duplicate writes.
-
-```
-POST /jobs ──► jobs table ──► N workers: claim (SKIP LOCKED) ─► heartbeat ─► run handler ─► complete (fenced by lease_token)
-                   ▲                                                                              │
-                   └──────────── reaper: expired lease → queued / dead ◄─────────── crash ────────┘
-```
-
-## Demo: kill a worker mid-job
 
 ![Terminal recording: worker-3 is killed with SIGKILL while running a job; its lease expires at 6.2 s, the job goes back to the queue, worker-2 runs it, and all 40 jobs succeed with no duplicate reports](docs/img/crash-demo.gif)
 
-A recording of a real run, at real speed with the container start-up cut. The killed worker's job returns to the queue when its 5 s lease expires, then runs behind the jobs already waiting. Run it yourself with `npm ci && npm run demo:crash` (needs Docker; it uses its own containers and removes them at the end).
+*A real run at real speed, with the container start-up cut. Worker 3 is killed, its 5 s lease runs out, and worker 2 takes the job. Run it yourself: `npm ci && npm run demo:crash` (needs Docker, cleans up after itself).*
 
-## Results at a glance
+| | Result | Compared with |
+| --- | --- | --- |
+| Workers killed 43 times during 10,000 jobs | **0 jobs lost, 0 duplicate reports** | 40 jobs ran twice, as expected of at-least-once |
+| Throughput on a laptop, durable commits | **3,865 jobs/s**, 64 workers | 472 jobs/s with 1 worker |
+| Median time to wake an idle worker | **3.3 ms** with `LISTEN/NOTIFY` | 447 ms with fixed polling |
+
+## Four rules it keeps
+
+1. A job has one owner at a time. Workers claim with `FOR UPDATE SKIP LOCKED`.
+2. A crashed worker's job comes back. Its lease runs out and a reaper puts the job back in the queue, or marks it dead when it has no attempts left.
+3. A worker that lost its lease cannot overwrite the new owner. Every claim gets a new token, and every write must carry the current one.
+4. Jobs run at least once, so one may run twice. Its report is still written once, because reports have a unique key. Other side effects need the same care in the handler.
+
+To check that the tests notice mistakes, I broke scheduling, cleanup and batched completion on purpose, one change at a time. Every change was caught: [`docs/mutation-checks.md`](docs/mutation-checks.md).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/results-dark.svg">
   <img alt="Throughput grows from 283 to 3,052 jobs/s (batch 1) and 472 to 3,865 jobs/s (batch 10) from 1 to 64 workers; median wake-up latency is 447 ms with fixed polling, 148 ms with jitter, 3.3 ms with LISTEN/NOTIFY" src="docs/img/results-light.svg">
 </picture>
-
-Measured on a laptop with durable commits (`synchronous_commit=on`). In the chaos run, 43 workers were killed with SIGKILL across 10,000 jobs: none were lost or stuck, and no report row was duplicated. Method and full tables in [Results](#results).
 
 ## Architecture
 
