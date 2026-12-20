@@ -15,8 +15,6 @@
 | Throughput on a laptop, durable commits | **3,865 jobs/s**, 64 workers | 472 jobs/s with 1 worker |
 | Median time to wake an idle worker | **3.3 ms** with `LISTEN/NOTIFY` | 447 ms with fixed polling |
 
-Kill and freeze workers yourself in a small model of the rules: [danielkangdev.github.io](https://danielkangdev.github.io/#queue).
-
 ## Four rules it keeps
 
 1. A job has one owner at a time. Workers claim with `FOR UPDATE SKIP LOCKED`.
