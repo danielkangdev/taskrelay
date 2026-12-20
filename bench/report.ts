@@ -1,5 +1,5 @@
 /**
- * Builds the README results section from the newest bench/results/*.json of
+ * Builds the results section of docs/experiments.md from the newest bench/results/*.json of
  * each experiment, replacing everything between the results markers.
  * Usage: npm run bench:report
  */
@@ -7,6 +7,7 @@ import { readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 const DIR = path.resolve('bench/results');
+const DOC = 'docs/experiments.md';
 const START = '<!-- results:start -->';
 const END = '<!-- results:end -->';
 
@@ -144,9 +145,9 @@ if (e4) {
   out.push(`_Source: \`bench/results/${e4.file}\`. ${e4.method}_\n`);
 }
 
-const readme = await readFile('README.md', 'utf8');
-const s = readme.indexOf(START);
-const e = readme.indexOf(END);
-if (s < 0 || e < 0) throw new Error('README is missing the results markers');
-await writeFile('README.md', readme.slice(0, s + START.length) + '\n\n' + out.join('\n') + '\n' + readme.slice(e));
-console.log(`README results updated from ${[e1, e1a, e2, e2a, e3, e4].filter(Boolean).map((r) => r.file).join(', ')}`);
+const doc = await readFile(DOC, 'utf8');
+const s = doc.indexOf(START);
+const e = doc.indexOf(END);
+if (s < 0 || e < 0) throw new Error(`${DOC} is missing the results markers`);
+await writeFile(DOC, doc.slice(0, s + START.length) + '\n\n' + out.join('\n') + '\n' + doc.slice(e));
+console.log(`${DOC} updated from ${[e1, e1a, e2, e2a, e3, e4].filter(Boolean).map((r) => r.file).join(', ')}`);
