@@ -1,0 +1,9 @@
+apiVersion: 1
+datasources:
+  - name: jobs
+    uid: jobs
+    type: grafana-postgresql-datasource
+    url: postgres:5432
+    user: taskrelay
+    secureJsonData: { password: taskrelay }
+    jsonData: { database: taskrelay, sslmode: disable, postgresVersion: 1600 }

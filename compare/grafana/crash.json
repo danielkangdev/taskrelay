@@ -1,0 +1,542 @@
+{
+  "uid": "crash",
+  "title": "Crash test: TaskRelay and pg-boss",
+  "timezone": "browser",
+  "refresh": "1s",
+  "timepicker": {
+    "hidden": true
+  },
+  "time": {
+    "from": "now-2m",
+    "to": "now"
+  },
+  "schemaVersion": 41,
+  "panels": [
+    {
+      "id": 1,
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "jobs"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 4
+      },
+      "type": "stat",
+      "title": "TaskRelay",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "jobs"
+          },
+          "rawQuery": true,
+          "editorMode": "code",
+          "format": "table",
+          "rawSql": "SELECT (SELECT count(*) FROM demo.jobs WHERE system = 'TaskRelay' AND done) AS \"finished\",\n    (SELECT count(*) FROM demo.recoveries WHERE system = 'TaskRelay' AND resumed_at IS NULL) AS \"stuck jobs\",\n    (SELECT count(*) - count(DISTINCT job_id) FROM demo.runs WHERE system = 'TaskRelay') AS \"restarted jobs\",\n    (SELECT count(*) - count(DISTINCT report_key) FROM demo.reports WHERE system = 'TaskRelay') AS \"duplicate reports\""
+        }
+      ],
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "orientation": "vertical",
+        "justifyMode": "center",
+        "text": {
+          "titleSize": 14,
+          "valueSize": 34
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "finished"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#5794F2"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "stuck jobs"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "text",
+                      "value": null
+                    },
+                    {
+                      "color": "red",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "jobs"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 12,
+        "h": 7
+      },
+      "type": "state-timeline",
+      "title": "Workers: green up, red killed, yellow redoing a lost job",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "jobs"
+          },
+          "rawQuery": true,
+          "editorMode": "code",
+          "format": "table",
+          "rawSql": "SELECT at AS time, max(state) FILTER (WHERE worker IN ('worker-1', 'all')) AS \"worker-1\", max(state) FILTER (WHERE worker IN ('worker-2', 'all')) AS \"worker-2\", max(state) FILTER (WHERE worker IN ('worker-3', 'all')) AS \"worker-3\", max(state) FILTER (WHERE worker IN ('worker-4', 'all')) AS \"worker-4\" FROM (SELECT at, worker, state FROM demo.worker_states WHERE system = 'TaskRelay'\n    UNION ALL SELECT now(), 'all', ' ') s GROUP BY at ORDER BY at"
+        }
+      ],
+      "options": {
+        "mergeValues": true,
+        "showValue": "never",
+        "rowHeight": 0.8,
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "spanNulls": true,
+            "fillOpacity": 85,
+            "lineWidth": 0
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "up": {
+                  "color": "green",
+                  "index": 0
+                },
+                "killed": {
+                  "color": "red",
+                  "index": 1
+                },
+                "redoing a lost job": {
+                  "color": "yellow",
+                  "index": 2
+                },
+                " ": {
+                  "color": "transparent",
+                  "index": 3
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 3,
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "jobs"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 4
+      },
+      "type": "stat",
+      "title": "pg-boss 12.43",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "jobs"
+          },
+          "rawQuery": true,
+          "editorMode": "code",
+          "format": "table",
+          "rawSql": "SELECT (SELECT count(*) FROM demo.jobs WHERE system = 'pg-boss' AND done) AS \"finished\",\n    (SELECT count(*) FROM demo.recoveries WHERE system = 'pg-boss' AND resumed_at IS NULL) AS \"stuck jobs\",\n    (SELECT count(*) - count(DISTINCT job_id) FROM demo.runs WHERE system = 'pg-boss') AS \"restarted jobs\",\n    (SELECT count(*) - count(DISTINCT report_key) FROM demo.reports WHERE system = 'pg-boss') AS \"duplicate reports\""
+        }
+      ],
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "orientation": "vertical",
+        "justifyMode": "center",
+        "text": {
+          "titleSize": 14,
+          "valueSize": 34
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "finished"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#FF9830"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "stuck jobs"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "text",
+                      "value": null
+                    },
+                    {
+                      "color": "red",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 4,
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "jobs"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 4,
+        "w": 12,
+        "h": 7
+      },
+      "type": "state-timeline",
+      "title": "Workers: green up, red killed, yellow redoing a lost job",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "jobs"
+          },
+          "rawQuery": true,
+          "editorMode": "code",
+          "format": "table",
+          "rawSql": "SELECT at AS time, max(state) FILTER (WHERE worker IN ('worker-1', 'all')) AS \"worker-1\", max(state) FILTER (WHERE worker IN ('worker-2', 'all')) AS \"worker-2\", max(state) FILTER (WHERE worker IN ('worker-3', 'all')) AS \"worker-3\", max(state) FILTER (WHERE worker IN ('worker-4', 'all')) AS \"worker-4\" FROM (SELECT at, worker, state FROM demo.worker_states WHERE system = 'pg-boss'\n    UNION ALL SELECT now(), 'all', ' ') s GROUP BY at ORDER BY at"
+        }
+      ],
+      "options": {
+        "mergeValues": true,
+        "showValue": "never",
+        "rowHeight": 0.8,
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "spanNulls": true,
+            "fillOpacity": 85,
+            "lineWidth": 0
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "up": {
+                  "color": "green",
+                  "index": 0
+                },
+                "killed": {
+                  "color": "red",
+                  "index": 1
+                },
+                "redoing a lost job": {
+                  "color": "yellow",
+                  "index": 2
+                },
+                " ": {
+                  "color": "transparent",
+                  "index": 3
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 5,
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "jobs"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 11,
+        "w": 12,
+        "h": 7
+      },
+      "type": "timeseries",
+      "title": "Jobs finished",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "jobs"
+          },
+          "rawQuery": true,
+          "editorMode": "code",
+          "format": "time_series",
+          "rawSql": "SELECT finished_at AS time, row_number() OVER (ORDER BY finished_at) AS \"TaskRelay\" FROM demo.jobs WHERE system = 'TaskRelay' AND done ORDER BY 1"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "jobs"
+          },
+          "rawQuery": true,
+          "editorMode": "code",
+          "format": "time_series",
+          "rawSql": "SELECT finished_at AS time, row_number() OVER (ORDER BY finished_at) AS \"pg-boss\" FROM demo.jobs WHERE system = 'pg-boss' AND done ORDER BY 1"
+        }
+      ],
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "decimals": 0,
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "TaskRelay"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#5794F2"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "pg-boss"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#FF9830"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 6,
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "jobs"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 11,
+        "w": 12,
+        "h": 7
+      },
+      "type": "timeseries",
+      "title": "Jobs stuck on a dead worker",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "jobs"
+          },
+          "rawQuery": true,
+          "editorMode": "code",
+          "format": "time_series",
+          "rawSql": "SELECT t AS time, sum(d) OVER (ORDER BY t) AS \"TaskRelay\" FROM (\n  SELECT killed_at AS t, 1 AS d FROM demo.recoveries WHERE system = 'TaskRelay' UNION ALL SELECT resumed_at, -1 FROM demo.recoveries WHERE system = 'TaskRelay' AND resumed_at IS NOT NULL\n  UNION ALL SELECT greatest(now(), (SELECT min(at) FROM demo.events)), 0) x ORDER BY 1"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "jobs"
+          },
+          "rawQuery": true,
+          "editorMode": "code",
+          "format": "time_series",
+          "rawSql": "SELECT t AS time, sum(d) OVER (ORDER BY t) AS \"pg-boss\" FROM (\n  SELECT killed_at AS t, 1 AS d FROM demo.recoveries WHERE system = 'pg-boss' UNION ALL SELECT resumed_at, -1 FROM demo.recoveries WHERE system = 'pg-boss' AND resumed_at IS NOT NULL\n  UNION ALL SELECT greatest(now(), (SELECT min(at) FROM demo.events)), 0) x ORDER BY 1"
+        }
+      ],
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "decimals": 0,
+          "max": 2,
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 20,
+            "showPoints": "never",
+            "lineInterpolation": "stepAfter"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "TaskRelay"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#5794F2"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "pg-boss"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#FF9830"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

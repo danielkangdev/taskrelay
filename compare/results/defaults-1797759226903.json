@@ -1,0 +1,60 @@
+{
+  "profile": "defaults",
+  "at": "2026-12-20T09:33:46.903Z",
+  "jobs": 40,
+  "kills": 3,
+  "finished_s": {
+    "TaskRelay": 42.115,
+    "pg-boss": 959.371
+  },
+  "totals": [
+    {
+      "system": "pg-boss",
+      "jobs": 40,
+      "done": 40,
+      "failed": 0,
+      "runs": 43,
+      "reports": 40
+    },
+    {
+      "system": "TaskRelay",
+      "jobs": 40,
+      "done": 40,
+      "failed": 0,
+      "runs": 43,
+      "reports": 40
+    }
+  ],
+  "recoveries": [
+    {
+      "system": "pg-boss",
+      "worker": "worker-2",
+      "seconds": 953.557212
+    },
+    {
+      "system": "TaskRelay",
+      "worker": "worker-2",
+      "seconds": 30.004728
+    },
+    {
+      "system": "TaskRelay",
+      "worker": "worker-4",
+      "seconds": 30.598818
+    },
+    {
+      "system": "pg-boss",
+      "worker": "worker-4",
+      "seconds": 949.856448
+    },
+    {
+      "system": "pg-boss",
+      "worker": "worker-1",
+      "seconds": 948.326355
+    },
+    {
+      "system": "TaskRelay",
+      "worker": "worker-1",
+      "seconds": 30.701697
+    }
+  ]
+}
