@@ -6,6 +6,10 @@
   <a href="https://github.com/danielkangdev/taskrelay/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/danielkangdev/taskrelay/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <a href="https://github.com/danielkangdev/taskrelay/releases"><img alt="Release" src="https://img.shields.io/github/v/release/danielkangdev/taskrelay"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
+  <a href="tsconfig.json"><img alt="TypeScript 6" src="https://img.shields.io/badge/TypeScript-6-3178C6?logo=typescript&logoColor=white"></a>
+  <a href="package.json"><img alt="Node.js 22" src="https://img.shields.io/badge/Node.js-22-5FA04E?logo=nodedotjs&logoColor=white"></a>
+  <img alt="PostgreSQL 16" src="https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white">
+  <img alt="Metrics for Prometheus" src="https://img.shields.io/badge/metrics-Prometheus-E6522C?logo=prometheus&logoColor=white">
 </p>
 
 <p align="center"><a href="#demo">Demo</a> · <a href="#results">Results</a> · <a href="#quick-start">Quick start</a> · <a href="docs/design.md">Design</a> · <a href="docs/experiments.md">Experiments</a> · <a href="docs/reference.md">API</a></p>
