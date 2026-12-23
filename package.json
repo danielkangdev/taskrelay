@@ -1,6 +1,6 @@
 {
   "name": "taskrelay",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A PostgreSQL-backed background job system with provable correctness: SKIP LOCKED claiming, leases, fencing tokens, idempotent writes.",
   "license": "MIT",
   "private": true,
