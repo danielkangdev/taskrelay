@@ -1,52 +1,54 @@
-<h1 align="center">TaskRelay</h1>
+# TaskRelay
 
-<p align="center"><b>A background job queue on PostgreSQL that keeps going when a worker dies.</b></p>
+**A background job queue on PostgreSQL that keeps going when a worker dies.**
 
-<p align="center">
-  <a href="https://github.com/danielkangdev/taskrelay/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/danielkangdev/taskrelay/actions/workflows/ci.yml/badge.svg?branch=main"></a>
-  <a href="https://github.com/danielkangdev/taskrelay/releases"><img alt="Release" src="https://img.shields.io/github/v/release/danielkangdev/taskrelay"></a>
-  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
-  <a href="tsconfig.json"><img alt="TypeScript 6" src="https://img.shields.io/badge/TypeScript-6-3178C6?logo=typescript&logoColor=white"></a>
-  <a href="package.json"><img alt="Node.js 22" src="https://img.shields.io/badge/Node.js-22-5FA04E?logo=nodedotjs&logoColor=white"></a>
-  <img alt="PostgreSQL 16" src="https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white">
-  <img alt="Metrics for Prometheus" src="https://img.shields.io/badge/metrics-Prometheus-E6522C?logo=prometheus&logoColor=white">
-</p>
+[![CI](https://github.com/danielkangdev/taskrelay/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/danielkangdev/taskrelay/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/danielkangdev/taskrelay?color=4b4fc4)](https://github.com/danielkangdev/taskrelay/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-4b4fc4)](LICENSE)
 
-<p align="center"><a href="#demo">Demo</a> · <a href="#results">Results</a> · <a href="#quick-start">Quick start</a> · <a href="docs/design.md">Design</a> · <a href="docs/experiments.md">Experiments</a> · <a href="docs/reference.md">API</a></p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/kills-dark.svg">
+  <img alt="10,000 jobs, 43 kills, nothing lost. A timeline of one real run of 154 seconds: eight workers, each killed between 1 and 10 times and started again one second later." src="docs/img/kills-light.svg">
+</picture>
 
-## Overview
+40 of the 10,000 jobs ran twice, as expected when a worker dies in the middle of one. Each still wrote its report only once. TaskRelay is written in TypeScript and needs nothing but PostgreSQL 16 and Node.js 22: no Redis, no separate broker.
 
-<p align="center"><img width="720" alt="An app adds a job to TaskRelay on PostgreSQL. Worker 1 takes a job and renews its lease. Worker 2 is killed in the middle of a job, so its lease runs out, and worker 3 gets the same job with a new lease." src="docs/img/overview.png"></p>
+[Quick start](#quick-start) | [Design](docs/design.md) | [Experiments](docs/experiments.md) | [API and settings](docs/reference.md)
+
+## How a job survives its worker
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/lease-dark.svg">
+  <img alt="Worker A runs a job and keeps renewing its lease in PostgreSQL. It is killed or gets stuck, and its lease runs out. The job is queued again, and worker B runs it with a new lease until it is done. If worker A wakes up later and tries to write, it is refused, because its lease is old." src="docs/img/lease-light.svg">
+</picture>
 
 A worker borrows a job for a limited time, called a lease, and keeps renewing it while it works. If the worker dies, the lease runs out and another worker gets the job. If the first worker was only slow and comes back, its old lease is refused, so it cannot overwrite the new result. All of this lives in one PostgreSQL database.
 
-## Demo
+## Compared with pg-boss
+
+[pg-boss](https://github.com/timgit/pg-boss) is an established PostgreSQL job queue. Both ran the same jobs with four workers each, and the same workers were killed with `SIGKILL` in the middle of a job.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/recovery-dark.svg">
+  <img alt="Median time until a lost job starts again. Same settings, 20 kills each: TaskRelay 9.9 s (9.1 to 10.7), pg-boss 10.4 s (9.7 to 11.2). Default settings, 3 kills each: TaskRelay 30.6 s (30.0 to 30.7), pg-boss 15.8 min (15.8 to 15.9)." src="docs/img/recovery-light.svg">
+</picture>
+
+With the same settings, a dead worker is noticed after 10 s and the two are equally good: over four runs, each finished 600 of 600 jobs with no duplicate report, and the fraction of a second between them does not matter in practice.
+
+The defaults differ because pg-boss ships with its heartbeat off. It then waits for the job's 15-minute time limit, which it checks once a minute. Setting `heartbeatSeconds` fixes that. This was one run with 3 kills, and both finished all 40 jobs. pg-boss was version 12.43. Run both tests yourself with [`compare/`](compare).
 
 [![Grafana dashboard recorded during the crash test: workers are killed one after another, their jobs are picked up again about 10 seconds later, and both systems finish all 150 jobs](docs/img/crash-test.gif)](docs/img/crash-test.mp4)
 
-*A real run recorded in Grafana, sped up. Red is a killed worker, yellow is a worker redoing a job that was lost. Left is TaskRelay, right is [pg-boss](https://github.com/timgit/pg-boss), an established PostgreSQL job queue, doing the same jobs with the same workers killed.*
+*One of the runs with the same settings, recorded in Grafana and sped up. Red is a killed worker, yellow is a worker redoing a job that was lost. Left is TaskRelay, right is pg-boss.*
 
-## Results
+## Speed
 
-**Against pg-boss 12.43.** Four workers each, killed with `SIGKILL` in the middle of a job. Times are medians, with the range in brackets.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/results-dark.svg">
+  <img alt="Throughput grows from 472 jobs/s with 1 worker to 3,865 with 64 when a worker takes 10 jobs per claim, and from 283 to 3,052 with 1 job per claim. The median time to wake an idle worker is 3.3 ms with LISTEN/NOTIFY, 148 ms with polling at random intervals and 447 ms with polling every second." src="docs/img/results-light.svg">
+</picture>
 
-| | TaskRelay | pg-boss |
-| --- | --- | --- |
-| Jobs finished, duplicate reports | 600 of 600, 0 | 600 of 600, 0 |
-| A lost job starts again, **same settings**: a dead worker is noticed after 10 s | 9.9 s (9.1–10.7) | 10.4 s (9.7–11.2) |
-| A lost job starts again, **default settings** | 30.6 s (30.0–30.7) | 15.8 min (15.8–15.9) |
-
-With the same settings the two are equally good: the first two rows cover four runs with 20 kills per system, and the fraction of a second between them does not matter in practice. The defaults differ because pg-boss ships with its heartbeat off. It then waits for the job's 15-minute time limit, which it checks once a minute. Setting `heartbeatSeconds` fixes that. The last row is one run with 3 kills, and both finished all 40 jobs. Run both tests yourself with [`compare/`](compare).
-
-**On its own.** Measured on a laptop, with every commit written to disk.
-
-| | Result | Compared with |
-| --- | --- | --- |
-| Workers killed 43 times during 10,000 jobs | **0 jobs lost, 0 duplicate reports** | 40 jobs ran twice, as expected of at-least-once |
-| Throughput | **3,865 jobs/s**, 64 workers | 472 jobs/s with 1 worker |
-| Median time to wake an idle worker | **3.3 ms** with `LISTEN/NOTIFY` | 447 ms with fixed polling |
-
-How these were measured, and what did not work, is in [docs/experiments.md](docs/experiments.md).
+Measured on a laptop. How these were measured, and what did not work, is in [docs/experiments.md](docs/experiments.md).
 
 ## Quick start
 
