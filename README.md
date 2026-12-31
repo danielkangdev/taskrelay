@@ -1,10 +1,25 @@
+<div align="center">
+
+<img alt="" src="docs/img/logo.svg" width="72">
+
 # TaskRelay
 
 **A background job queue on PostgreSQL that keeps going when a worker dies.**
 
 [![CI](https://github.com/danielkangdev/taskrelay/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/danielkangdev/taskrelay/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/danielkangdev/taskrelay?color=4b4fc4)](https://github.com/danielkangdev/taskrelay/releases)
-[![License: MIT](https://img.shields.io/badge/license-MIT-4b4fc4)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/danielkangdev/taskrelay)](https://github.com/danielkangdev/taskrelay/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
+[![TypeScript 6](https://img.shields.io/badge/TypeScript-6-3178C6?logo=typescript&logoColor=white)](tsconfig.json)
+[![Node.js 22](https://img.shields.io/badge/Node.js-22-5FA04E?logo=nodedotjs&logoColor=white)](package.json)
+![PostgreSQL 16](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white)
+![Fastify 5](https://img.shields.io/badge/Fastify-5-202020?logo=fastify&logoColor=white)
+[![Docker Compose](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)](docker-compose.yml)
+![Metrics for Prometheus](https://img.shields.io/badge/metrics-Prometheus-E6522C?logo=prometheus&logoColor=white)
+
+[Quick start](#quick-start) | [Design](docs/design.md) | [Experiments](docs/experiments.md) | [API and settings](docs/reference.md)
+
+</div>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/kills-dark.svg">
@@ -12,8 +27,6 @@
 </picture>
 
 40 of the 10,000 jobs ran twice, as expected when a worker dies in the middle of one. Each still wrote its report only once. TaskRelay is written in TypeScript and needs nothing but PostgreSQL 16 and Node.js 22: no Redis, no separate broker.
-
-[Quick start](#quick-start) | [Design](docs/design.md) | [Experiments](docs/experiments.md) | [API and settings](docs/reference.md)
 
 ## How a job survives its worker
 
@@ -23,6 +36,17 @@
 </picture>
 
 A worker borrows a job for a limited time, called a lease, and keeps renewing it while it works. If the worker dies, the lease runs out and another worker gets the job. If the first worker was only slow and comes back, its old lease is refused, so it cannot overwrite the new result. All of this lives in one PostgreSQL database.
+
+## Features
+
+| Feature | What you get |
+| --- | --- |
+| **Crash&nbsp;recovery** | Leases with heartbeats. A dead worker's job goes to another one, and late writes are refused. |
+| **Retries** | Exponential backoff with jitter, then a dead-letter list. Dead jobs can be retried by hand. |
+| **Scheduling** | Priorities, delayed jobs and cron schedules. |
+| **Safe&nbsp;to&nbsp;resend** | With an `Idempotency-Key` header, sending the same job twice adds it once. |
+| **Speed** | `LISTEN/NOTIFY` wakes idle workers, and jobs can be claimed and finished in batches. |
+| **Operations** | Prometheus metrics, queue statistics, cleanup of old jobs and graceful shutdown. |
 
 ## Compared with pg-boss
 
@@ -75,8 +99,6 @@ Run the tests against a real PostgreSQL:
 npm run db:up && npm test
 ```
 
-All endpoints and worker settings are in [docs/reference.md](docs/reference.md).
-
 ## What it promises
 
 1. A job has one owner at a time. Workers claim with `FOR UPDATE SKIP LOCKED`.
@@ -85,6 +107,13 @@ All endpoints and worker settings are in [docs/reference.md](docs/reference.md).
 4. Jobs run at least once, so one may run twice. Its report is still written once, because reports have a unique key. Other side effects need the same care in the handler.
 
 To check that the tests notice mistakes, I broke scheduling, cleanup and batched completion on purpose, one change at a time. Every change was caught: [docs/mutation-checks.md](docs/mutation-checks.md).
+
+## Documentation
+
+- [Design](docs/design.md): the tables, the job states and why they look this way
+- [Experiments](docs/experiments.md): every benchmark, with what did not work
+- [Mutation checks](docs/mutation-checks.md): the bugs I put in on purpose, and the tests that caught them
+- [API and settings](docs/reference.md): all endpoints and worker settings
 
 ## Limits
 
