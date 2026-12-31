@@ -15,8 +15,8 @@ const WIDTH = 820; // GitHub shows a README about this wide, so text keeps its s
 const FONT = "-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif";
 
 const THEMES = {
-  light: { bg: '#ffffff', ink: '#1c1f3a', soft: '#5d6180', line: '#d9dbe8', run: '#4b4fc4', wash: '#e6e7fa', kill: '#d9361e', retry: '#f5b82e', onRun: '#ffffff', onRetry: '#1c1f3a' },
-  dark: { bg: '#0d1117', ink: '#eef0fa', soft: '#a2a7c4', line: '#33384f', run: '#8488f2', wash: '#22264a', kill: '#ff6a4d', retry: '#f5b82e', onRun: '#0d1117', onRetry: '#1c1f3a' },
+  light: { bg: '#ffffff', ink: '#17304a', soft: '#566e86', line: '#d3dfea', run: '#336791', wash: '#dce8f3', panel: '#edf4fa', lane: '#ffffff', kill: '#de5238', retry: '#f2b84b', onRun: '#ffffff', onRetry: '#17304a' },
+  dark: { bg: '#0d1117', ink: '#e9f1f8', soft: '#9db3c7', line: '#2a3b4d', run: '#6ea8d8', wash: '#1c3348', panel: '#111c29', lane: '#26394d', kill: '#ff7d63', retry: '#f2b84b', onRun: '#0d1117', onRetry: '#17304a' },
 } as const;
 type Theme = keyof typeof THEMES;
 type Color = keyof (typeof THEMES)['light'];
@@ -93,28 +93,25 @@ function recoveries(profile: string, system: string): number[] {
 }
 
 // ---- figures ------------------------------------------------------------------------------
-/** The real 10,000-job run: one row per worker, a gap wherever that worker was killed. */
+/** The real 10,000-job run: one quiet lane per worker, a dot wherever that worker was killed. */
 function kills(theme: Theme): string {
   const { kill_log: log, wall_seconds: end, jobs, reports } = chaos;
   if (jobs.succeeded !== jobs.total || reports.dup_keys !== 0) throw new Error('the title of this figure is no longer true');
   const workers = [...new Set(log.map((k) => k.container))];
-  const g = new Svg(352, theme, `${chaos.kills} worker kills during ${fmt(jobs.total)} jobs, with no job lost`);
-  g.text(16, 44, `${fmt(jobs.total)} jobs, ${chaos.kills} kills, nothing lost`, { size: 30, weight: 700 });
-  g.text(16, 70, `One real run. Each row is a worker, each red mark is a SIGKILL. The worker is started again 1 s later.`, { size: 14, color: 'soft' });
-  const left = 92, right = WIDTH - 16, top = 94, step = 27, bar = 17;
+  const g = new Svg(390, theme, `${chaos.kills} worker kills during ${fmt(jobs.total)} jobs, with no job lost`);
+  g.rect(0, 0, WIDTH, 390, 'panel', 10);
+  g.text(28, 54, `${fmt(jobs.total)} jobs, ${chaos.kills} kills, nothing lost`, { size: 30, weight: 700 });
+  g.dot(35, 80, 6, 'kill');
+  g.text(49, 85, 'A worker is killed in the middle of the run. It starts again 1 s later.', { size: 14, color: 'soft' });
+  const left = 112, right = WIDTH - 36, top = 126, step = 27;
   const x = (s: number) => left + ((right - left) * s) / end;
   workers.forEach((w, i) => {
     const y = top + i * step;
-    g.text(16, y + 13, `Worker ${i + 1}`, { color: 'soft' });
-    let from = 0;
-    for (const { at_s } of log.filter((k) => k.container === w)) {
-      if (at_s > from) g.rect(x(from), y, x(at_s) - x(from), bar, 'run');
-      from = at_s + 1; // restarted 1 s later, see the method in the results file
-    }
-    if (from < end) g.rect(x(from), y, x(end) - x(from), bar, 'run');
+    g.text(28, y + 5, `Worker ${i + 1}`, { color: 'soft' });
+    g.rect(left - 4, y - 4, right - left + 8, 8, 'lane', 4);
+    for (const k of log.filter((l) => l.container === w)) g.dot(x(k.at_s), y, 6, 'kill');
   });
-  for (const k of log) g.rect(x(k.at_s) - 1.5, top + workers.indexOf(k.container) * step - 4, 3.5, bar + 8, 'kill');
-  const axis = top + workers.length * step + 14;
+  const axis = top + workers.length * step + 16;
   for (let s = 0; s <= end - 15; s += 30) g.text(x(s), axis, s === 0 ? '0 s' : `${s}`, { size: 12.5, color: 'soft', anchor: s === 0 ? 'start' : 'middle' });
   g.text(right, axis, `${end} s`, { size: 12.5, color: 'soft', anchor: 'end' });
   return g.render();
