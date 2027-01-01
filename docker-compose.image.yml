@@ -1,0 +1,44 @@
+# TaskRelay from the published image: no clone, no build. This file is all you need.
+#
+#   docker compose -f docker-compose.image.yml up -d --scale worker=4
+#   docker compose -f docker-compose.image.yml down -v     # stop and delete the data
+#
+# To build from source, or to run the benchmarks, use docker-compose.yml.
+name: taskrelay-image
+
+x-app: &app
+  image: ghcr.io/danielkangdev/taskrelay:${TASKRELAY_VERSION:-latest}
+  environment:
+    DATABASE_URL: postgres://taskrelay:taskrelay@postgres:5432/taskrelay
+  depends_on:
+    postgres:
+      condition: service_healthy
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: taskrelay
+      POSTGRES_PASSWORD: taskrelay
+      POSTGRES_DB: taskrelay
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U taskrelay -d taskrelay"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  api:
+    <<: *app
+    command: ["node", "dist/src/main.js", "api"]
+    ports:
+      - "3000:3000"
+
+  worker:
+    <<: *app
+    command: ["node", "dist/src/main.js", "worker"]
+    stop_grace_period: 40s
+
+volumes:
+  pgdata:

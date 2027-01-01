@@ -93,6 +93,13 @@ curl -X POST localhost:3000/jobs -H 'content-type: application/json' -H 'Idempot
 curl localhost:3000/jobs/<id>
 ```
 
+To try it without cloning or building, download one file and run the published image (Docker only):
+
+```bash
+curl -O https://raw.githubusercontent.com/danielkangdev/taskrelay/main/docker-compose.image.yml
+docker compose -f docker-compose.image.yml up -d --scale worker=4
+```
+
 Run the tests against a real PostgreSQL:
 
 ```bash
